@@ -29,9 +29,18 @@ add_custom_command(
 )
 
 if(NOT PLAT_MSVC)
+    # OpenTouch builds run inside Android Studio's Gradle, whose PATH may not
+    # have python3, so locate the host interpreter (the NDK toolchain sets
+    # CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER, so this finds the host one).
+    if(PLAT_ANDROID_OPENTOUCH)
+        find_package(Python3 COMPONENTS Interpreter REQUIRED)
+        set(VENV_PYTHON "${Python3_EXECUTABLE}")
+    else()
+        set(VENV_PYTHON python3)
+    endif()
     add_custom_command(
         OUTPUT ${PYTHON_EXE}
-        COMMAND python3 -m venv ${CMAKE_CURRENT_BINARY_DIR}/cogapp_venv
+        COMMAND ${VENV_PYTHON} -m venv ${CMAKE_CURRENT_BINARY_DIR}/cogapp_venv
     )
     add_custom_command(
         OUTPUT ${COGAPP_DEPENDS}

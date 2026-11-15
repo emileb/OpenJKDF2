@@ -92,6 +92,10 @@ static inline void stdJSON_PrintNullPtrWarning() {
 
 static nlohmann::json stdJSON_OpenAndReadFile(const char* pFpath)
 {
+#ifdef TARGET_OPENTOUCH
+    char resolved[1024];
+    pFpath = stdPlatform_ResolvePath(pFpath, resolved, sizeof(resolved));
+#endif
     fs::path json_path = {pFpath};
     nlohmann::json json_file(nlohmann::json::value_t::object);
     if (!fs::exists(json_path)) {
@@ -142,6 +146,10 @@ static int stdJSON_WriteToFile(const char* pFpath, nlohmann::json& json_file)
         return 0;
     }
 
+#ifdef TARGET_OPENTOUCH
+    char resolved[1024];
+    pFpath = stdPlatform_ResolvePath(pFpath, resolved, sizeof(resolved));
+#endif
     fs::path json_path = {pFpath};
     std::ofstream o(json_path);
     if (!o)

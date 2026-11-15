@@ -53,6 +53,9 @@ if(EXPERIMENTAL_FIXED_POINT)
     add_definitions(-DEXPERIMENTAL_FIXED_POINT)
 endif()
 
+# OpenTouch: SDL3 / OpenAL come prebuilt from the app, zlib from the NDK, and
+# libpng isn't needed (TARGET_CAN_JKGM off), so none of the lib/ builds run.
+if(NOT PLAT_ANDROID_OPENTOUCH)
 find_package(GLUT)
 if(NOT FreeGLUT_FOUND OR CMAKE_CROSSCOMPILING)
     message(STATUS "Going to build “FreeGLUT 3.4.0” from Git module")
@@ -67,14 +70,17 @@ if((NOT GLEW_FOUND OR CMAKE_CROSSCOMPILING) AND NOT PLAT_WASM AND NOT TARGET_USE
     message(STATUS "Going to build “GLEW 2.2.0” from Git module")
     include(build_glew)
 endif()
+endif() # NOT PLAT_ANDROID_OPENTOUCH
 
 if (NOT TARGET_USE_BASICSOCKETS AND NOT TARGET_USE_GAMENETWORKINGSOCKETS)
     set(TARGET_USE_NOSOCKETS TRUE)
 endif()
 
 
+if(NOT PLAT_ANDROID_OPENTOUCH)
 message(STATUS "Going to build “zlib 1.2.13” from Git module")
 include(build_zlib)
+endif()
 
 if(TARGET_USE_PHYSFS)
     message(STATUS "Going to build “PhysFS 3.2.0” from Git module")
@@ -133,8 +139,10 @@ if(TARGET_USE_NOSOCKETS AND NOT TARGET_HOOKS)
     add_definitions(-DPLATFORM_NOSOCKETS)
 endif()
 
+if(NOT PLAT_ANDROID_OPENTOUCH)
 message(STATUS "Going to build “libpng 1.6.39” from Git module")
 include(build_libpng)
+endif()
 
 if(TARGET_USE_LIBSMACKER)
     list(APPEND ENGINE_SOURCE_FILES ${PROJECT_SOURCE_DIR}/src/external/libsmacker/smacker.c ${PROJECT_SOURCE_DIR}/src/external/libsmacker/smk_bitstream.c ${PROJECT_SOURCE_DIR}/src/external/libsmacker/smk_hufftree.c)
@@ -145,7 +153,7 @@ if(TARGET_USE_LIBSMUSHER)
 endif()
 
 # Build SDL3 from sources (n/a for WASM)
-if(TARGET_USE_SDL2 AND NOT PLAT_WASM)
+if(TARGET_USE_SDL2 AND NOT PLAT_WASM AND NOT PLAT_ANDROID_OPENTOUCH)
     message(STATUS "Going to build “SDL 3.4.12” from Git module")
     include(build_sdl)
 

@@ -70,6 +70,34 @@ uint64_t Linux_TimeUs()
 #endif
 }
 
+#ifdef TARGET_OPENTOUCH
+static char stdPlatform_aOpenTouchRoot[512] = {0};
+
+void stdPlatform_SetOpenTouchRoot(const char* pRoot)
+{
+    if (!pRoot) {
+        stdPlatform_aOpenTouchRoot[0] = 0;
+        return;
+    }
+    strncpy(stdPlatform_aOpenTouchRoot, pRoot, sizeof(stdPlatform_aOpenTouchRoot) - 1);
+    stdPlatform_aOpenTouchRoot[sizeof(stdPlatform_aOpenTouchRoot) - 1] = 0;
+    size_t len = strlen(stdPlatform_aOpenTouchRoot);
+    if (len && stdPlatform_aOpenTouchRoot[len - 1] == '/')
+        stdPlatform_aOpenTouchRoot[len - 1] = 0;
+}
+
+// Relative -> "<root>/<path>" in pOut; absolute paths (and no root) pass through.
+const char* stdPlatform_ResolvePath(const char* pPath, char* pOut, size_t outSz)
+{
+    if (!stdPlatform_aOpenTouchRoot[0] || !pPath || pPath[0] == '/')
+        return pPath;
+    if (pPath[0] == '.' && pPath[1] == '/')
+        pPath += 2;
+    snprintf(pOut, outSz, "%s/%s", stdPlatform_aOpenTouchRoot, pPath);
+    return pOut;
+}
+#endif
+
 static stdFile_t Linux_stdFileOpen(const char* fpath, const char* mode)
 {
     char tmp[512];
@@ -109,7 +137,11 @@ for (int i = 0; i < len; i++)
     //printf("open: %s %s\n", fpath, mode);
 
     stdFile_t ret;
-#ifndef TARGET_RETRO_HOMEBREW
+#ifdef TARGET_OPENTOUCH
+    char resolved[1024];
+    const char* pResolved = stdPlatform_ResolvePath(tmp, resolved, sizeof(resolved));
+    ret = (stdFile_t)fcaseopen(pResolved, mode);
+#elif !defined(TARGET_RETRO_HOMEBREW)
     ret = (stdFile_t)fcaseopen(tmp, mode);
 #else
     if (mode[0] != 'w') {
@@ -1126,7 +1158,7 @@ int stdPlatform_Printf(const char *fmt, ...)
     va_end(aArgs);
 #endif
 
-#ifdef TARGET_ANDROID
+#if defined(TARGET_ANDROID) && !defined(TARGET_OPENTOUCH)
     LOGI("%s", tmp);
 #endif
 

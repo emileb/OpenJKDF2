@@ -366,6 +366,24 @@ int Window_DefaultHandler(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam, voi
 
 #ifdef SDL2_RENDER
 
+#ifdef TARGET_OPENTOUCH
+extern SDL_Window* window; // Added: defined in mobile/game_interface.cpp
+
+// Added: the OpenTouch host may render the game into a smaller scaler
+// framebuffer (the app's resolution option). Clibs publishes that size; use it
+// for the pixel size (FBOs, composite viewport) and keep the SDL window size
+// for the mouse mapping, which stays in real screen space.
+extern int game_screen_width;
+extern int game_screen_height;
+static void Window_ApplyOpenTouchSize()
+{
+    if (game_screen_width > 0 && game_screen_height > 0)
+    {
+        Window_xSize = game_screen_width;
+        Window_ySize = game_screen_height;
+    }
+}
+#endif
 SDL_Window* displayWindow = NULL;
 SDL_Event event;
 SDL_GLContext glWindowContext;
@@ -488,6 +506,9 @@ void Window_HandleWindowEvent(SDL_Event* event)
             //Window_ySize = event->window.data2;
             SDL_GetWindowSizeInPixels(displayWindow, &Window_xSize, &Window_ySize);
             SDL_GetWindowSize(displayWindow, &Window_screenXSize, &Window_screenYSize);
+#ifdef TARGET_OPENTOUCH
+            Window_ApplyOpenTouchSize();
+#endif
 
             if (Window_xSize < 640) Window_xSize = 640;
             if (Window_ySize < 480) Window_ySize = 480;
@@ -1359,6 +1380,10 @@ void Window_RecreateSDL2Window()
 #else
     displayWindow = SDL_CreateWindow(Window_isHiDpi ? "OpenJKDF2 HiDPI" : "OpenJKDF2", Window_screenXSize, Window_screenYSize, flags);
 #endif
+#ifdef TARGET_OPENTOUCH
+    // Added: the OpenTouch touch layer reads this for SDL_StartTextInput().
+    window = displayWindow;
+#endif
     if (!displayWindow) {
         char errtmp[256];
         snprintf(errtmp, 256, "!! Failed to create SDL2 window !!\n%s", SDL_GetError());
@@ -1413,6 +1438,9 @@ void Window_RecreateSDL2Window()
 
     SDL_GetWindowSizeInPixels(displayWindow, &Window_xSize, &Window_ySize);
     SDL_GetWindowSize(displayWindow, &Window_screenXSize, &Window_screenYSize);
+#ifdef TARGET_OPENTOUCH
+    Window_ApplyOpenTouchSize();
+#endif
 
     Window_resized = 1;
 }

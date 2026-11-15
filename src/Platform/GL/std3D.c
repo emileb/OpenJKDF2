@@ -749,6 +749,15 @@ int std3D_StartScene()
     }
     
     rendered_tris = 0;
+
+#ifdef TARGET_OPENTOUCH
+    // Added: the OpenTouch host renders the game into its own scaler FBO, bound
+    // after every swap, so the "window" framebuffer can differ from the one seen
+    // at init (0). Nothing of ours is bound yet at this point, so re-read it.
+    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &std3D_windowFbo);
+    std3D_framebuffers[0].window.fbo = std3D_windowFbo;
+    std3D_framebuffers[1].window.fbo = std3D_windowFbo;
+#endif
     
     std3D_swapFramebuffers();
     

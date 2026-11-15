@@ -1,6 +1,13 @@
 #include "sithControl.h"
 
 #include "General/sithStrTable.h"
+#ifdef TARGET_OPENTOUCH
+// Added: OpenTouch touch controls feed the input *functions* directly (so they
+// survive in-game rebinding). Implemented in mobile/game_interface.cpp.
+int OpenTouch_TouchGetKey(int funcId, int* pPressedOut);
+float OpenTouch_TouchGetAxis(int funcId);
+void OpenTouch_TouchBeginFrame(void);
+#endif
 #include "Platform/stdControl.h"
 #include "Devices/sithConsole.h"
 #include "Win95/Window.h"
@@ -735,11 +742,18 @@ int sithControl_GetKey(int keyId, int *pState)
         while ( v2 < sithControl_aInputFuncToKeyinfo[keyId].numEntries );
     }
 
+#ifdef TARGET_OPENTOUCH
+    v6 |= OpenTouch_TouchGetKey(keyId, pState);
+#endif
+
     return v6;
 }
 
 void sithControl_ReadControls()
 {
+#ifdef TARGET_OPENTOUCH
+    OpenTouch_TouchBeginFrame();
+#endif
     stdControl_ReadControls();
 }
 
@@ -809,6 +823,9 @@ LABEL_23:
         }
         while ( v1 < sithControl_aInputFuncToKeyinfo[axisId].numEntries );
     }
+#ifdef TARGET_OPENTOUCH
+    v6 += OpenTouch_TouchGetAxis(axisId);
+#endif
     if ( v6 < -1.0 )
         return -1.0;
     if ( v6 > 1.0 )
@@ -865,6 +882,10 @@ LABEL_18:
         }
         while ( v1 < sithControl_aInputFuncToKeyinfo[axisId].numEntries );
     }
+#ifdef TARGET_OPENTOUCH
+    // 1.5 is what a held key reads as (stdControl_ReadKeyAsAxis, QOL_IMPROVEMENTS).
+    v6 += OpenTouch_TouchGetAxis(axisId) * 1.5;
+#endif
     return v6;
 }
 

@@ -54,6 +54,14 @@ static int (__cdecl *stdPlatform_GetTimeMsec)(void) = (void*)stdPlatform_GetTime
 uint64_t Linux_TimeUs();
 int stdPrintf(int (*a1)(const char *, ...), const char *a2, int line, const char *fmt, ...);
 int stdPlatform_Printf(const char *fmt, ...);
+
+#ifdef TARGET_OPENTOUCH
+// Added: OpenTouch host. The game folder may be SAF-backed (/[internal]/...),
+// which the app's libc interposer (SAFFAL) matches by absolute path prefix only,
+// so chdir() into it fails and every relative path must be made absolute here.
+void stdPlatform_SetOpenTouchRoot(const char* pRoot);
+const char* stdPlatform_ResolvePath(const char* pPath, char* pOut, size_t outSz);
+#endif
 uint32_t stdPlatform_GetTimeMsec();
 #endif
 

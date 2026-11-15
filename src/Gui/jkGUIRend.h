@@ -82,6 +82,9 @@
 #define FOCUS_NONE  (4)
 
 extern int32_t jkGuiRend_thing_five;
+#ifdef TARGET_OPENTOUCH
+int jkGuiRend_IsMenuActive(); // Added
+#endif
 extern int32_t jkGuiRend_thing_four;
 
 void jkGuiRend_CopyVBuffer(jkGuiMenu *menu, rdRect *rect);

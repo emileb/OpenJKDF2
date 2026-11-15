@@ -273,7 +273,25 @@ int InstallHelper_GetLocalDataDir(char* pOut, size_t pOut_sz, int bChdir)
     // in SDL_GetPrefPath (app-private internal storage, invisible to the
     // DocumentProvider and to file managers).
     const char* base_path = SDL_GetAndroidExternalStoragePath();
-    if (base_path) {
+    const char* override_path = getenv(INSTALL_OVERRIDE_ENVVAR_NAME);
+    if (override_path) {
+        // Added: OpenTouch host: the launcher hands us the game folder itself
+        // (episode/, resource/ directly inside), same override as desktop.
+        strncpy(fname, override_path, sizeof(fname) - 1);
+        fname[sizeof(fname) - 1] = 0;
+#ifdef TARGET_OPENTOUCH
+        // chdir() fails on a SAF-backed (/[internal]/...) folder; the file
+        // layer prefixes relative paths with this root instead.
+        stdPlatform_SetOpenTouchRoot(fname);
+#endif
+        stdFileUtil_MkDir(fname);
+        if (bChdir) {
+            chdir(fname);
+            stdPlatform_Printf("Using %s, root directory: %s\n", INSTALL_OVERRIDE_ENVVAR_NAME, fname);
+        }
+        bIsOverride = 1;
+    }
+    else if (base_path) {
         // NB: SetCwd runs before Main_Startup parses the cmdline, so
         // Main_bMotsCompat isn't set from -motsCompat yet on first launch --
         // check openjkdf2_bOrigWasDF2 (set from argv in main()) as well.
@@ -973,6 +991,13 @@ JNIEXPORT void JNICALL Java_org_openjkdf2_app_InstallHelperSAF_nativeInstallDone
 // the existing-install path first, then the install-disk (GAMEDATA/) path.
 int InstallHelper_AttemptInstallViaSAF()
 {
+#ifdef TARGET_OPENTOUCH
+    // Added: the OpenTouch app has no InstallHelperSAF Java class; its launcher
+    // only starts us once the GOBs are in place, so just report failure. The
+    // body below is compiled out with it: it references DroidWorks symbols that
+    // don't exist in this tree.
+    return 0;
+#else
     const char** paRequiredAssets = Main_bMotsCompat ? aRequiredAssetsMots : Main_bDroidWorks ? aRequiredAssetsDroidworks : aRequiredAssets;
     size_t paRequiredAssets_len = Main_bMotsCompat ? aRequiredAssetsMots_len : Main_bDroidWorks ? aRequiredAssetsDroidworks_len : aRequiredAssets_len;
     size_t totalAssets = paRequiredAssets_len + aInstallOptionalAssets_len;
@@ -1078,6 +1103,7 @@ int InstallHelper_AttemptInstallViaSAF()
 done:
     (*env)->PopLocalFrame(env, NULL);
     return bOk;
+#endif // TARGET_OPENTOUCH
 }
 #endif // TARGET_ANDROID
 

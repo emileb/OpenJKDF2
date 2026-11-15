@@ -501,7 +501,8 @@ flex_d_t stdMci_GetTrackLength(int track)
 
 #endif // STDMCI_DC_CDDA
 
-#elif defined(STDSOUND_NULL) || defined(STDSOUND_MAXMOD) || defined(ARCH_WASM)
+#elif defined(STDSOUND_NULL) || defined(STDSOUND_MAXMOD) || defined(ARCH_WASM) || defined(STDMCI_NULL)
+// Added: STDMCI_NULL: sound without music, for hosts that have OpenAL but no SDL3_mixer (OpenTouch Android).
 // Added: no SDL3_mixer for WASM (Emscripten's port system only has
 // -sUSE_SDL_MIXER=2, incompatible with this file's SDL3_mixer-API rewrite below)
 // -- fall back to the same no-op stub as STDSOUND_NULL rather than a build break.

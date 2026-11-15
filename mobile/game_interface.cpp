@@ -1,0 +1,505 @@
+// OpenJKDF2's Portable* implementation (the OpenTouch touch-UI contract in
+// Clibs_OpenTouch/game_interface.h). See the Psi Touch docs/engines/openjkdf2.md.
+//
+// Gameplay input goes in at the engine's *input function* level (INPUT_FUNC_*),
+// through the OpenTouch_Touch* hooks that sithControl_GetKey / GetKeyAsAxis*
+// call, so it keeps working whatever keys the player rebinds in-game. Menu
+// navigation uses synthetic SDL keys (the GUI reads raw keys), and look uses the
+// mouse path so the player's own mouse settings (sensitivity, invert) apply.
+//
+// Threading: the Portable* functions run on the touch thread and only write
+// plain volatile state; OpenTouch_TouchBeginFrame(), called from
+// sithControl_ReadControls() on the engine thread once per input read, is the
+// only place that touches engine state.
+
+// System headers first: the engine's own headers redefine common names.
+#include <unistd.h>
+#include <pthread.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <math.h>
+
+#include <android/log.h>
+
+#include "SDL3/SDL.h"
+
+#include "game_interface.h"
+#include "LogWritter.h"
+
+// Engine headers (C, no linkage guards of their own).
+extern "C" {
+#include "Main/jkSmack.h"
+#include "Main/jkMain.h"
+#include "Gui/jkGUIRend.h"
+#include "Gameplay/sithPlayer.h"
+#include "Gameplay/sithInventory.h"
+#include "World/sithWeapon.h"
+}
+
+#define LOG_TAG "OpenJKDF2"
+#define JK_LOGI(...) ((void)__android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__))
+
+// main.c's main(), renamed by SDL3's SDL_main.h (pulled in via SDL2_helper.h).
+extern "C" int SDL_main(int argc, char *argv[]);
+
+// The SDL window, for the shared Clibs touch layer (SDL_StartTextInput). Set by
+// Window_RecreateSDL2Window() each time the engine (re)creates its window.
+extern "C" SDL_Window *window = NULL;
+
+// The engine logs through printf/stdout, which goes nowhere on Android.
+static void *stdio_pump(void *arg)
+{
+    int fd = (int) (long) arg;
+    char buf[512];
+    ssize_t n;
+
+    while ((n = read(fd, buf, sizeof(buf) - 1)) > 0)
+    {
+        if (buf[n - 1] == '\n')
+            n--;
+
+        buf[n] = 0;
+        JK_LOGI("%s", buf);
+        LogWritter_Write(buf);
+        LogWritter_Write("\n");
+    }
+
+    return NULL;
+}
+
+static void redirect_stdio_to_logcat()
+{
+    int pipes[2];
+    pthread_t thread;
+
+    setvbuf(stdout, NULL, _IOLBF, 0);
+    setvbuf(stderr, NULL, _IONBF, 0);
+
+    if (pipe(pipes) != 0)
+        return;
+
+    dup2(pipes[1], STDOUT_FILENO);
+    dup2(pipes[1], STDERR_FILENO);
+
+    if (pthread_create(&thread, NULL, stdio_pump, (void *) (long) pipes[0]) == 0)
+        pthread_detach(thread);
+}
+
+void PortableInit(int argc, const char **argv)
+{
+    redirect_stdio_to_logcat();
+
+    // --gamepath <dir> is ours (from OpenJKDF2Launcher.kt): it becomes the engine's
+    // desktop-style root override (InstallHelper_GetLocalDataDir) and is stripped,
+    // since Main_ParseCmdLine() exits on any argument it doesn't know. The MoTS
+    // name is set too: the engine only decides which one it reads after it has
+    // looked at the assets.
+    static const char *args[64];
+    int n = 0;
+
+    for (int i = 0; i < argc && n < 63; i++)
+    {
+        if (!strcmp(argv[i], "--gamepath") && i + 1 < argc)
+        {
+            setenv("OPENJKDF2_ROOT", argv[i + 1], 1);
+            setenv("OPENJKMOTS_ROOT", argv[i + 1], 1);
+            i++;
+            continue;
+        }
+        args[n++] = argv[i];
+    }
+    args[n] = NULL;
+
+    JK_LOGI("PortableInit, starting engine (%s)", getenv("OPENJKDF2_ROOT") ? getenv("OPENJKDF2_ROOT") : "no --gamepath");
+
+    SDL_main(n, (char **) args);
+}
+
+// -------------------------------------------------------------------------
+// Menu keys. Synthetic key through the public SDL3 event queue: thread-safe,
+// and the GUI / console read exactly these events.
+// -------------------------------------------------------------------------
+static void sendKey(int state, SDL_Scancode scancode)
+{
+    SDL_Event ev;
+    SDL_zero(ev);
+    ev.type = state ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
+    ev.key.timestamp = SDL_GetTicksNS();
+    ev.key.scancode = scancode;
+    ev.key.key = SDL_GetKeyFromScancode(scancode, SDL_KMOD_NONE, false);
+    ev.key.down = state ? true : false;
+    SDL_PushEvent(&ev);
+}
+
+void PortableBackButton(void)
+{
+    sendKey(1, SDL_SCANCODE_ESCAPE);
+    sendKey(0, SDL_SCANCODE_ESCAPE);
+}
+
+int PortableKeyEvent(int state, int code, int unitcode)
+{
+    // The shared touch layer (keyboard, blank-screen tap) sends SDL scancodes.
+    sendKey(state, (SDL_Scancode) code);
+    return 0;
+}
+
+// -------------------------------------------------------------------------
+// Gameplay input state. Touch thread writes; engine thread reads through the
+// OpenTouch_Touch* hooks.
+// -------------------------------------------------------------------------
+
+// Held state and press counts per input function. Presses are counted on the
+// touch thread and latched per input read, matching stdControl's
+// aKeyPressed (cleared every stdControl_ReadControls).
+static volatile int s_held[INPUT_FUNC_MAX];
+static volatile int s_pressPending[INPUT_FUNC_MAX];
+static int s_pressFrame[INPUT_FUNC_MAX];
+
+// Analog movement / look (joystick mode), -1..1 where 1 = a fully held key.
+static volatile float s_moveFwd, s_moveSide;
+static volatile int s_fwdDigital, s_sideDigital; // dpad, -1/0/+1
+static volatile float s_yawJoy, s_pitchJoy;      // held rates
+static volatile int s_turnDigital, s_pitchDigital;
+
+// Mouse-mode look: accumulated swipe deltas (screen fractions), drained per
+// input read into the engine's mouse path via MouseMove().
+static volatile float s_yawMouse, s_pitchMouse;
+
+// Force power picked from the touch panel; selected on the engine thread.
+static volatile int s_forceSelectBin = -1;
+
+// Look sensitivities. Mouse: screen fraction -> mouse counts (same numbers as
+// TFE). Joystick: base already scales by the touch sensitivities; the engine
+// reads a held turn key as 1.5, so map a full stick onto about that.
+#define LOOK_MOUSE_YAW_SCALE   2500.0f
+#define LOOK_MOUSE_PITCH_SCALE  800.0f
+#define LOOK_JOY_YAW_SCALE       0.1f
+#define LOOK_JOY_PITCH_SCALE     0.5f
+
+static float clampUnit(float v)
+{
+    if (v > 1.0f) return 1.0f;
+    if (v < -1.0f) return -1.0f;
+    return v;
+}
+
+static void setHeld(int state, int func)
+{
+    if (state)
+    {
+        if (!s_held[func])
+            __atomic_fetch_add(&s_pressPending[func], 1, __ATOMIC_RELAXED);
+        s_held[func] = 1;
+    }
+    else
+    {
+        s_held[func] = 0;
+    }
+}
+
+// One-shot: a press with no matching release needed (weapon numbers, map, ...).
+static void press(int state, int func)
+{
+    if (state)
+        __atomic_fetch_add(&s_pressPending[func], 1, __ATOMIC_RELAXED);
+}
+
+// Bin for a touch-layer PORT_ACT_FORCE_* / PORT_ACT_JK_FORCE_*; -1 if none.
+static int forceBinForPortAct(int action)
+{
+    switch (action)
+    {
+        case PORT_ACT_JK_FORCE_JUMP:        return SITHBIN_F_JUMP;
+        case PORT_ACT_FORCE_SPEED:          return SITHBIN_F_SPEED;
+        case PORT_ACT_FORCE_SIGHT:          return SITHBIN_F_SEEING;
+        case PORT_ACT_FORCE_PULL:           return SITHBIN_F_PULL;
+        case PORT_ACT_FORCE_HEAL:           return SITHBIN_F_HEALING;
+        case PORT_ACT_FORCE_MIND:           return SITHBIN_F_PERSUASION;
+        case PORT_ACT_JK_FORCE_BLINDING:    return SITHBIN_F_BLINDING;
+        case PORT_ACT_FORCE_ABSORB:         return SITHBIN_F_ABSORB;
+        case PORT_ACT_FORCE_PROTECT:        return SITHBIN_F_PROTECTION;
+        case PORT_ACT_FORCE_PUSH:           return SITHBIN_F_THROW;
+        case PORT_ACT_FORCE_GRIP:           return SITHBIN_F_GRIP;
+        case PORT_ACT_FORCE_LIGHT:          return SITHBIN_F_LIGHTNING;
+        case PORT_ACT_JK_FORCE_DESTRUCTION: return SITHBIN_F_DESTRUCTION;
+        case PORT_ACT_JK_FORCE_DEADLYSIGHT: return SITHBIN_F_DEADLYSIGHT;
+        default:                            return -1;
+    }
+}
+
+// Engine-thread hooks (declared in sithControl.c).
+extern "C" int OpenTouch_TouchGetKey(int funcId, int *pPressedOut)
+{
+    if (funcId < 0 || funcId >= INPUT_FUNC_MAX)
+        return 0;
+    if (pPressedOut)
+        *pPressedOut += s_pressFrame[funcId];
+    return s_held[funcId];
+}
+
+extern "C" float OpenTouch_TouchGetAxis(int funcId)
+{
+    switch (funcId)
+    {
+        case INPUT_FUNC_FORWARD:
+            return s_fwdDigital ? (float) s_fwdDigital : clampUnit(s_moveFwd);
+        // SLIDE: +1 is right (physics x), the base's strafe is +left.
+        case INPUT_FUNC_SLIDE:
+            return s_sideDigital ? (float) s_sideDigital : clampUnit(s_moveSide);
+        // TURN: +1 turns left (the mouse binding is reversed for right = +x).
+        case INPUT_FUNC_TURN:
+            return s_turnDigital ? (float) s_turnDigital : clampUnit(-s_yawJoy * LOOK_JOY_YAW_SCALE);
+        // PITCH: +1 looks up.
+        case INPUT_FUNC_PITCH:
+            return s_pitchDigital ? (float) s_pitchDigital : clampUnit(s_pitchJoy * LOOK_JOY_PITCH_SCALE);
+        default:
+            return 0.0f;
+    }
+}
+
+extern "C" void OpenTouch_TouchBeginFrame(void)
+{
+    for (int i = 0; i < INPUT_FUNC_MAX; i++)
+        s_pressFrame[i] = __atomic_exchange_n(&s_pressPending[i], 0, __ATOMIC_RELAXED);
+
+    // Mouse-mode look: hand the accumulated swipe to the engine's own mouse path
+    // (MouseMove keeps the sub-count remainder, so slow drags still register).
+    float yaw = s_yawMouse, pitch = s_pitchMouse;
+    s_yawMouse = 0.0f;
+    s_pitchMouse = 0.0f;
+    if (yaw != 0.0f || pitch != 0.0f)
+        MouseMove(yaw * LOOK_MOUSE_YAW_SCALE, pitch * LOOK_MOUSE_PITCH_SCALE);
+
+    int bin = s_forceSelectBin;
+    if (bin >= 0)
+    {
+        s_forceSelectBin = -1;
+        if (sithPlayer_g_pLocalPlayerThing)
+            sithInventory_SelectPower(sithPlayer_g_pLocalPlayerThing, bin);
+    }
+}
+
+// Does the player currently have this force power (for dimming the panel)?
+// Read-only, so safe from the touch layer's frame callback.
+extern "C" int PortableGetForcePowerKnown(int forceAction)
+{
+    int bin = forceBinForPortAct(forceAction);
+    SithThing *player = sithPlayer_g_pLocalPlayerThing;
+    if (bin < 0 || !player || !player->actorParams.pPlayer || player->actorParams.pPlayer == (SithPlayer *) -136)
+        return 1;
+    return (player->actorParams.pPlayer->aItems[bin].state & SITHINVENTORY_ITEM_AVAILABLE) != 0;
+}
+
+void PortableAction(int state, int action)
+{
+    // Generic user-bindable buttons: a fixed scancode the player can bind in-game.
+    // 0-9 -> keypad 1-0, 10-25 -> A-P.
+    if (action >= PORT_ACT_CUSTOM_0 && action <= PORT_ACT_CUSTOM_25)
+    {
+        if (action <= PORT_ACT_CUSTOM_9)
+            sendKey(state, (SDL_Scancode) (SDL_SCANCODE_KP_1 + action - PORT_ACT_CUSTOM_0));
+        else
+            sendKey(state, (SDL_Scancode) (SDL_SCANCODE_A + action - PORT_ACT_CUSTOM_10));
+        return;
+    }
+
+    // Force powers: select the power, then use it for as long as the button is
+    // held (grip / lightning are hold-to-use).
+    int bin = forceBinForPortAct(action);
+    if (bin >= 0)
+    {
+        if (state)
+            s_forceSelectBin = bin;
+        setHeld(state, INPUT_FUNC_USESKILL);
+        return;
+    }
+
+    // Menu keys: the GUI reads raw SDL keys. Never gated on the screen mode so
+    // a release can't get lost when the mode flips between press and release.
+    switch (action)
+    {
+        case PORT_ACT_MENU_UP:      sendKey(state, SDL_SCANCODE_UP); return;
+        case PORT_ACT_MENU_DOWN:    sendKey(state, SDL_SCANCODE_DOWN); return;
+        case PORT_ACT_MENU_LEFT:    sendKey(state, SDL_SCANCODE_LEFT); return;
+        case PORT_ACT_MENU_RIGHT:   sendKey(state, SDL_SCANCODE_RIGHT); return;
+        case PORT_ACT_MENU_SELECT:  sendKey(state, SDL_SCANCODE_RETURN); return;
+        case PORT_ACT_MENU_BACK:
+        case PORT_ACT_MENU_ABORT:
+        case PORT_ACT_MENU_SHOW:    sendKey(state, SDL_SCANCODE_ESCAPE); return;
+        case PORT_ACT_MENU_CONFIRM: sendKey(state, SDL_SCANCODE_Y); return;
+
+        case PORT_ACT_MOUSE_LEFT:   MouseButton(state, BUTTON_PRIMARY); return;
+        case PORT_ACT_MOUSE_RIGHT:  MouseButton(state, BUTTON_SECONDARY); return;
+    }
+
+    // Gameplay: input functions.
+    switch (action)
+    {
+        case PORT_ACT_ATTACK:      setHeld(state, INPUT_FUNC_FIRE1); break;
+        case PORT_ACT_ALT_ATTACK:  setHeld(state, INPUT_FUNC_FIRE2); break;
+        case PORT_ACT_USE:         setHeld(state, INPUT_FUNC_ACTIVATE); break;
+        case PORT_ACT_JUMP:
+        case PORT_ACT_UP:          setHeld(state, INPUT_FUNC_JUMP); break;
+        case PORT_ACT_DOWN:
+        case PORT_ACT_CROUCH:      setHeld(state, INPUT_FUNC_DUCK); break;
+        case PORT_ACT_TOGGLE_CROUCH:
+            if (state) setHeld(!s_held[INPUT_FUNC_DUCK], INPUT_FUNC_DUCK);
+            break;
+
+        // Run modifier. With the game's own "always run" on, FAST is already
+        // implied, so the button walks instead.
+        case PORT_ACT_SPEED:
+        case PORT_ACT_SPRINT:
+            setHeld(state, (sithWeapon_controlOptions & 2) ? INPUT_FUNC_SLOW : INPUT_FUNC_FAST);
+            break;
+        case PORT_ACT_STRAFE:      setHeld(state, INPUT_FUNC_SLIDETOGGLE); break;
+
+        // Digital movement / look buttons; the sticks use PortableMove* / Look*.
+        case PORT_ACT_FWD:        s_fwdDigital = state ? 1 : 0; break;
+        case PORT_ACT_BACK:       s_fwdDigital = state ? -1 : 0; break;
+        case PORT_ACT_MOVE_RIGHT: s_sideDigital = state ? 1 : 0; break;
+        case PORT_ACT_MOVE_LEFT:  s_sideDigital = state ? -1 : 0; break;
+        case PORT_ACT_LEFT:       s_turnDigital = state ? 1 : 0; break;
+        case PORT_ACT_RIGHT:      s_turnDigital = state ? -1 : 0; break;
+        case PORT_ACT_LOOK_UP:    s_pitchDigital = state ? 1 : 0; break;
+        case PORT_ACT_LOOK_DOWN:  s_pitchDigital = state ? -1 : 0; break;
+        case PORT_ACT_FLY_CENTER: setHeld(state, INPUT_FUNC_CENTER); break;
+
+        case PORT_ACT_NEXT_WEP:   press(state, INPUT_FUNC_NEXTWEAPON); break;
+        case PORT_ACT_PREV_WEP:   press(state, INPUT_FUNC_PREVWEAPON); break;
+
+        // Items (bacta, goggles, field light, ...).
+        case PORT_ACT_INVNEXT:    press(state, INPUT_FUNC_NEXTINV); break;
+        case PORT_ACT_INVPREV:    press(state, INPUT_FUNC_PREVINV); break;
+        case PORT_ACT_INVUSE:     setHeld(state, INPUT_FUNC_USEINV); break;
+
+        // Force: cycle / use the selected power.
+        case PORT_ACT_NEXT_FORCE: press(state, INPUT_FUNC_NEXTSKILL); break;
+        case PORT_ACT_PREV_FORCE: press(state, INPUT_FUNC_PREVSKILL); break;
+        case PORT_ACT_FORCE_USE:  setHeld(state, INPUT_FUNC_USESKILL); break;
+
+        case PORT_ACT_MAP:          press(state, INPUT_FUNC_MAP); break;
+        case PORT_ACT_MAP_ZOOM_IN:  press(state, INPUT_FUNC_INCREASE); break;
+        case PORT_ACT_MAP_ZOOM_OUT: press(state, INPUT_FUNC_DECREASE); break;
+        case PORT_ACT_THIRD_PERSON: press(state, INPUT_FUNC_CAMERAMODE); break;
+        case PORT_ACT_QUICKSAVE:    press(state, INPUT_FUNC_GAMESAVE); break;
+        case PORT_ACT_GAMMA:        press(state, INPUT_FUNC_GAMMA); break;
+        case PORT_ACT_MP_SAY:       press(state, INPUT_FUNC_TALK); break;
+
+        default:
+            // Weapon numbers: 1-9 select weapons 1-9, 0 is the lightsaber slot.
+            if (action >= PORT_ACT_WEAP0 && action <= PORT_ACT_WEAP9)
+            {
+                int n = action - PORT_ACT_WEAP0;
+                press(state, n ? INPUT_FUNC_SELECT1 + (n - 1) : INPUT_FUNC_SELECT0);
+            }
+            else if (action == PORT_ACT_WEAP10)
+            {
+                press(state, INPUT_FUNC_SELECT0);
+            }
+            break;
+    }
+}
+
+void PortableMove(float fwd, float strafe)
+{
+    PortableMoveFwd(fwd);
+    PortableMoveSide(strafe);
+}
+
+void PortableMoveFwd(float fwd)
+{
+    s_moveFwd = clampUnit(fwd);
+}
+
+void PortableMoveSide(float strafe)
+{
+    s_moveSide = clampUnit(strafe);
+}
+
+void PortableLookPitch(int mode, float pitch)
+{
+    if (mode == LOOK_MODE_JOYSTICK)
+        s_pitchJoy = pitch;
+    else
+        s_pitchMouse += pitch;
+}
+
+void PortableLookYaw(int mode, float yaw)
+{
+    if (mode == LOOK_MODE_JOYSTICK)
+        s_yawJoy = yaw;
+    else
+        s_yawMouse += yaw;
+}
+
+void PortableMouse(float dx, float dy)
+{
+    // A bare swipe (no virtual stick) counts as mouse-mode look.
+    s_yawMouse += dx;
+    s_pitchMouse += dy;
+}
+
+void PortableMouseAbs(float x, float y)
+{
+}
+
+void PortableMouseButton(int state, int button, float dx, float dy)
+{
+    if (button == BUTTON_PRIMARY)
+        setHeld(state, INPUT_FUNC_FIRE1);
+    else if (button == BUTTON_SECONDARY)
+        setHeld(state, INPUT_FUNC_FIRE2);
+}
+
+void PortableCommand(const char *cmd)
+{
+}
+
+void PortableAutomapControl(float zoom, float x, float y)
+{
+}
+
+int PortableShowKeyboard(void)
+{
+    return 0;
+}
+
+// The game's own "always run" option (Setup > Controls); FAST then walks.
+bool PortableSetAlwaysRun(bool run)
+{
+    if (run)
+        sithWeapon_controlOptions |= 2;
+    else
+        sithWeapon_controlOptions &= ~2;
+    return run;
+}
+
+touchscreemode_t PortableGetScreenMode()
+{
+    // A GUI menu can be up in any game mode (e.g. the post-load "OK" dialog and
+    // the escape menu are shown while the mode is already GAMEPLAY).
+    if (jkGuiRend_IsMenuActive())
+        return TS_MENU;
+
+    switch (jkSmack_GetCurrentGuiState())
+    {
+        case JK_GAMEMODE_GAMEPLAY:
+            return TS_GAME;
+
+        // Smacker cutscenes and the choice screens: a tap skips them.
+        case JK_GAMEMODE_VIDEO:
+        case JK_GAMEMODE_VIDEO2:
+        case JK_GAMEMODE_VIDEO3:
+        case JK_GAMEMODE_VIDEO4:
+        case JK_GAMEMODE_CUTSCENE:
+        case JK_GAMEMODE_MOTS_CUTSCENE:
+            return TS_BLANK;
+
+        // Title, main menu, escape menu, end-level, credits, ...
+        default:
+            return TS_MENU;
+    }
+}

@@ -492,6 +492,15 @@ int32_t jkGuiRend_Menuidk()
     }
 }
 
+#ifdef TARGET_OPENTOUCH
+// Added: OpenTouch touch layer. A GUI menu (main menus, in-game escape menu, the
+// post-load OK dialog, ...) currently owns the draw and message handlers.
+int jkGuiRend_IsMenuActive()
+{
+    return jkGuiRend_HandlerIsSet > 0;
+}
+#endif
+
 void jkGuiRend_sub_50FDB0()
 {
     if ( !--jkGuiRend_HandlerIsSet )

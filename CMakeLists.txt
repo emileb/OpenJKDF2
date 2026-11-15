@@ -34,12 +34,13 @@ set(PLAT_WASM FALSE CACHE BOOL "Emscripten WASM target")
 set(PLAT_HOOKS FALSE CACHE BOOL "Hook DLL target")
 set(PLAT_MSVC FALSE CACHE BOOL "Windows 64-bit MSVC")
 set(PLAT_ANDROID_ARM64 FALSE CACHE BOOL "Android AArch64")
+set(PLAT_ANDROID_OPENTOUCH FALSE CACHE BOOL "Android via the OpenTouch app host (Psi Touch), see cmake_modules/plat_android_opentouch.cmake")
 set(PLAT_TWL FALSE CACHE BOOL "Nintendo DSi")
 set(PLAT_DREAMCAST FALSE CACHE BOOL "Sega Dreamcast (KallistiOS)")
 set(PLAT_AUTO FALSE CACHE BOOL "Target the host OS")
 
 # Set PLAT_AUTO if a platform isn't specifically selected
-if(NOT PLAT_LINUX_32 AND NOT PLAT_LINUX_64 AND NOT PLAT_MACOS AND NOT PLAT_MACOS_X86_64 AND NOT PLAT_MINGW_X86_64 AND NOT PLAT_MINGW_X86_32 AND NOT PLAT_WASM AND NOT PLAT_HOOKS AND NOT PLAT_TWL AND NOT PLAT_DREAMCAST)
+if(NOT PLAT_LINUX_32 AND NOT PLAT_LINUX_64 AND NOT PLAT_MACOS AND NOT PLAT_MACOS_X86_64 AND NOT PLAT_MINGW_X86_64 AND NOT PLAT_MINGW_X86_32 AND NOT PLAT_WASM AND NOT PLAT_HOOKS AND NOT PLAT_TWL AND NOT PLAT_DREAMCAST AND NOT PLAT_ANDROID_OPENTOUCH)
     set(PLAT_AUTO TRUE)
 endif()
 
@@ -147,6 +148,8 @@ elseif(PLAT_HOOKS)
     include(cmake_modules/plat_hooks.cmake)
 elseif(PLAT_ANDROID_ARM64)
     include(cmake_modules/plat_android_arm64.cmake)
+elseif(PLAT_ANDROID_OPENTOUCH)
+    include(cmake_modules/plat_android_opentouch.cmake)
 elseif(PLAT_MSVC)
     include(cmake_modules/plat_msvc.cmake)
 elseif(PLAT_TWL)
@@ -165,9 +168,9 @@ if(NOT CMAKE_BUILD_TYPE)
 endif()
 
 # CMake module paths
-list(APPEND CMAKE_MODULE_PATH "${CMAKE_SOURCE_DIR}/cmake_modules")
+list(APPEND CMAKE_MODULE_PATH "${PROJECT_SOURCE_DIR}/cmake_modules")
 if(TARGET_LINUX OR TARGET_MACOS OR PLAT_MSVC OR TARGET_ANDROID)
-    list(APPEND CMAKE_MODULE_PATH "${CMAKE_SOURCE_DIR}/cmake_modules_linux")
+    list(APPEND CMAKE_MODULE_PATH "${PROJECT_SOURCE_DIR}/cmake_modules_linux")
 endif()
 
 if(TARGET_ANDROID)
@@ -180,7 +183,7 @@ endif()
 
 # idk
 set(JSON_Install OFF CACHE INTERNAL "")
-add_subdirectory(${CMAKE_SOURCE_DIR}/3rdparty/json)
+add_subdirectory(${PROJECT_SOURCE_DIR}/3rdparty/json)
 
 # All of the includes
 include_directories(

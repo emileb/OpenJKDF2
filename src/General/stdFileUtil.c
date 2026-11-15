@@ -363,17 +363,27 @@ static int parse_ext(const struct dirent *dir)
 int stdFileUtil_FindNext(stdFileSearch *a1, stdFileSearchResult *a2)
 {
     struct dirent *iter;
+#ifdef TARGET_OPENTOUCH
+    char tmp[512]; // Added: holds the absolute root-prefixed path
+#else
     char tmp[128];
+#endif
 
     if ( !a1 )
         return 0;
 
     if (a1->isNotFirst++)
     {
+#ifdef TARGET_OPENTOUCH
+        // isNotFirst holds (next index + 1) here, see the first-call branch.
+        int idx = a1->isNotFirst - 1;
+        iter = (idx < a1->nFoundFiles) ? a1->namelist[idx] : NULL;
+#else
         if (a1->isNotFirst >= a1->nFoundFiles)
             iter = NULL;
         else
             iter = a1->namelist[a1->isNotFirst];
+#endif
     }
     else
     {
@@ -393,6 +403,13 @@ int stdFileUtil_FindNext(stdFileSearch *a1, stdFileSearchResult *a2)
         //strncpy(tmp, pcwd, 128-1);
         strncat(tmp, "/", 128-1);
         strncat(tmp, a1->path, 128-1);
+#elif defined(TARGET_OPENTOUCH)
+        {
+            // Added: absolute, root-prefixed (see stdPlatform_ResolvePath).
+            char resolved[512];
+            strncpy(tmp, stdPlatform_ResolvePath(a1->path, resolved, sizeof(resolved)), sizeof(tmp) - 1);
+            tmp[sizeof(tmp) - 1] = 0;
+        }
 #else
         strncpy(tmp, a1->path, 128);
 #endif
@@ -429,12 +446,28 @@ int stdFileUtil_FindNext(stdFileSearch *a1, stdFileSearchResult *a2)
         
         if (!a1->namelist || a1->nFoundFiles <= 0) return 0;
         
+#ifdef TARGET_OPENTOUCH
+        // Added: SAFFAL's scandir() returns no "." / ".." entries, so don't assume
+        // they fill the first two slots; skip whatever dot entries there are.
+        int first = 0;
+        while (first < a1->nFoundFiles
+               && (!strcmp(a1->namelist[first]->d_name, ".") || !strcmp(a1->namelist[first]->d_name, "..")))
+            first++;
+        if (first >= a1->nFoundFiles) return 0;
+        iter = a1->namelist[first];
+        a1->isNotFirst = first + 1; // never 0, so the next call takes the branch above
+    }
+
+    if (!iter)
+        return 0;
+#else
         iter = a1->namelist[2];
         a1->isNotFirst = 2;
     }
 
     if (a1->nFoundFiles <= 2 || !iter)
         return 0;
+#endif
 
     strncpy(a2->fpath, iter->d_name, sizeof(a2->fpath));
 
@@ -503,11 +536,19 @@ int stdFileUtil_CountMatches(const char *path, int type, const char *extension)
 int stdFileUtil_FileExists(const char *path)
 {
     struct stat st;
+#ifdef TARGET_OPENTOUCH
+    char resolved[1024];
+    path = stdPlatform_ResolvePath(path, resolved, sizeof(resolved));
+#endif
     return stat(path, &st) == 0 && S_ISDIR(st.st_mode);
 }
 
 void stdFileUtil_RmDir(const char *path)
 {
+#ifdef TARGET_OPENTOUCH
+    char resolved[1024];
+    path = stdPlatform_ResolvePath(path, resolved, sizeof(resolved));
+#endif
     rmdir(path);
 }
 
@@ -549,7 +590,12 @@ int stdFileUtil_MkDir(char* path)
     }
 #endif
 
+#ifdef TARGET_OPENTOUCH
+    char resolved[1024];
+    _mkdir(stdPlatform_ResolvePath(tmp, resolved, sizeof(resolved)), 0777);
+#else
     _mkdir(tmp, 0777);
+#endif
 
     return 1;
 }
@@ -573,7 +619,12 @@ int stdFileUtil_DelFile(char* lpFileName)
     }
 #endif
 
+#ifdef TARGET_OPENTOUCH
+    char resolved[1024];
+    unlink(stdPlatform_ResolvePath(tmp, resolved, sizeof(resolved)));
+#else
     unlink(tmp);
+#endif
 
     return 1;
 }
