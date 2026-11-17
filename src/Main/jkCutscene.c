@@ -303,6 +303,18 @@ int jkCutscene_sub_421310(char* fpath)
     sithSoundMixer_StopSong();
     stdMci_Stop();
 
+#ifdef TARGET_OPENTOUCH
+    // Added: smush/smk fopen() tmp directly; SAF-backed game folders need an absolute path.
+    {
+        char resolved[512];
+        const char* pResolved = stdPlatform_ResolvePathCased(tmp, resolved, sizeof(resolved));
+        if (pResolved != tmp) {
+            _strncpy(tmp, pResolved, sizeof(tmp));
+            tmp[sizeof(tmp) - 1] = 0;
+        }
+    }
+#endif
+
 #ifdef LINUX
     char *r = (char*)malloc(strlen(tmp) + 16);
     if (casepath(tmp, r))

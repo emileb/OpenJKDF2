@@ -26,6 +26,11 @@
 #include <string.h>
 
 #include "external/fcaseopen/fcaseopen.h"
+#ifdef TARGET_OPENTOUCH
+#include <dirent.h>
+#include <strings.h>
+#include <sys/stat.h>
+#endif
 #endif
 
 #include "SDL2_helper.h"
@@ -72,6 +77,27 @@ uint64_t Linux_TimeUs()
 
 #ifdef TARGET_OPENTOUCH
 static char stdPlatform_aOpenTouchRoot[512] = {0};
+static char stdPlatform_aOpenTouchUserRoot[512] = {0};
+
+// Engine-written data goes to user_files/openjkdf2: the game folder can be read-only (SD card on Android 10 and older).
+static int stdPlatform_IsUserPath(const char* pPath)
+{
+    static const char* aUserNames[] = {"player", "persist", "registry.json", "openjkdf2_cvars.json", "openjkdf2_binds.json"};
+    size_t len = strcspn(pPath, "/\\");
+    for (size_t i = 0; i < sizeof(aUserNames) / sizeof(aUserNames[0]); i++)
+    {
+        if (strlen(aUserNames[i]) == len && !strncasecmp(pPath, aUserNames[i], len))
+            return 1;
+    }
+    return 0;
+}
+
+static const char* stdPlatform_RootFor(const char* pPath)
+{
+    if (stdPlatform_aOpenTouchUserRoot[0] && stdPlatform_IsUserPath(pPath))
+        return stdPlatform_aOpenTouchUserRoot;
+    return stdPlatform_aOpenTouchRoot;
+}
 
 void stdPlatform_SetOpenTouchRoot(const char* pRoot)
 {
@@ -84,6 +110,14 @@ void stdPlatform_SetOpenTouchRoot(const char* pRoot)
     size_t len = strlen(stdPlatform_aOpenTouchRoot);
     if (len && stdPlatform_aOpenTouchRoot[len - 1] == '/')
         stdPlatform_aOpenTouchRoot[len - 1] = 0;
+
+    const char* pUserFiles = getenv("USER_FILES");
+    if (pUserFiles && pUserFiles[0])
+    {
+        snprintf(stdPlatform_aOpenTouchUserRoot, sizeof(stdPlatform_aOpenTouchUserRoot), "%s/openjkdf2", pUserFiles);
+        mkdir(pUserFiles, 0755);
+        mkdir(stdPlatform_aOpenTouchUserRoot, 0755);
+    }
 }
 
 // Relative -> "<root>/<path>" in pOut; absolute paths (and no root) pass through.
@@ -93,7 +127,35 @@ const char* stdPlatform_ResolvePath(const char* pPath, char* pOut, size_t outSz)
         return pPath;
     if (pPath[0] == '.' && pPath[1] == '/')
         pPath += 2;
-    snprintf(pOut, outSz, "%s/%s", stdPlatform_aOpenTouchRoot, pPath);
+    snprintf(pOut, outSz, "%s/%s", stdPlatform_RootFor(pPath), pPath);
+    return pOut;
+}
+
+// casepath() can't be used here: it walks from "/" or the CWD, and a SAF root is neither.
+const char* stdPlatform_ResolvePathCased(const char* pPath, char* pOut, size_t outSz)
+{
+    if (!stdPlatform_aOpenTouchRoot[0] || !pPath || pPath[0] == '/')
+        return pPath;
+    if (pPath[0] == '.' && pPath[1] == '/')
+        pPath += 2;
+
+    char rel[512];
+    strncpy(rel, pPath, sizeof(rel) - 1);
+    rel[sizeof(rel) - 1] = 0;
+    snprintf(pOut, outSz, "%s", stdPlatform_RootFor(pPath));
+
+    int matching = 1;
+    char* save = NULL;
+    for (char* c = strtok_r(rel, "/", &save); c; c = strtok_r(NULL, "/", &save))
+    {
+        DIR* d = matching ? opendir(pOut) : NULL;
+        struct dirent* e = NULL;
+        while (d && (e = readdir(d)) && strcasecmp(e->d_name, c)) {}
+        matching = (e != NULL);
+        size_t len = strlen(pOut);
+        snprintf(pOut + len, outSz - len, "/%s", e ? e->d_name : c);
+        if (d) closedir(d);
+    }
     return pOut;
 }
 #endif

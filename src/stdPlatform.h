@@ -61,6 +61,8 @@ int stdPlatform_Printf(const char *fmt, ...);
 // so chdir() into it fails and every relative path must be made absolute here.
 void stdPlatform_SetOpenTouchRoot(const char* pRoot);
 const char* stdPlatform_ResolvePath(const char* pPath, char* pOut, size_t outSz);
+// As above, also matching each component's case against the directory listing (for raw fopen() callers).
+const char* stdPlatform_ResolvePathCased(const char* pPath, char* pOut, size_t outSz);
 #endif
 uint32_t stdPlatform_GetTimeMsec();
 #endif
