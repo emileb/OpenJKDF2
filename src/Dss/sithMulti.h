@@ -108,6 +108,51 @@ rdVector3 _readingOutV3; rdVector3i _readingOutV3i; rdMatrix34 _readingOutM34;
 #define NETMSG_POPWSTR(x,l) { CHECK_ALIGN(uint16_t), _wcsncpy((x), (char16_t*)_readingPacket, (l)-1); (x)[(l)-1] = 0; _readingPacket += (l*sizeof(char16_t)); }
 #define NETMSG_IN_END {}
 
+#if defined(TARGET_OPENTOUCH) && defined(__arm__)
+// Added: 32-bit ARM faults on misaligned VFP/doubleword access (SIGBUS writing the first autosave).
+// Copy through memcpy so the packed save/packet layout stays the same as other platforms.
+#include <string.h>
+#undef NETMSG_PUSHU16
+#undef NETMSG_PUSHS16
+#undef NETMSG_PUSHU32
+#undef NETMSG_PUSHS32
+#undef NETMSG_PUSHF32
+#undef NETMSG_PUSHVEC2
+#undef NETMSG_PUSHVEC3
+#undef NETMSG_PUSHVEC3I
+#undef NETMSG_PUSHMAT34
+#undef NETMSG_POPU16
+#undef NETMSG_POPS16
+#undef NETMSG_POPU32
+#undef NETMSG_POPS32
+#undef NETMSG_POPF32
+#undef NETMSG_POPVEC2
+#undef NETMSG_POPVEC3
+#undef NETMSG_POPVEC3I
+#undef NETMSG_POPMAT34
+#define NETMSG_PUSH_SCALAR_(t, x) { t _netmsgV = (t)(x); memcpy((void*)craftingPacket, &_netmsgV, sizeof(t)); craftingPacket += sizeof(t); }
+#define NETMSG_PUSH_STRUCT_(t, x) { t _netmsgV = (x); memcpy((void*)craftingPacket, &_netmsgV, sizeof(t)); craftingPacket += sizeof(t); }
+#define NETMSG_PUSHU16(x) NETMSG_PUSH_SCALAR_(uint16_t, x)
+#define NETMSG_PUSHS16(x) NETMSG_PUSH_SCALAR_(int16_t, x)
+#define NETMSG_PUSHU32(x) NETMSG_PUSH_SCALAR_(uint32_t, x)
+#define NETMSG_PUSHS32(x) NETMSG_PUSH_SCALAR_(int32_t, x)
+#define NETMSG_PUSHF32(x) NETMSG_PUSH_SCALAR_(flex32_t, x)
+#define NETMSG_PUSHVEC2(x) NETMSG_PUSH_STRUCT_(rdVector2, x)
+#define NETMSG_PUSHVEC3(x) NETMSG_PUSH_STRUCT_(rdVector3, x)
+#define NETMSG_PUSHVEC3I(x) NETMSG_PUSH_STRUCT_(rdVector3i, x)
+#define NETMSG_PUSHMAT34(x) NETMSG_PUSH_STRUCT_(rdMatrix34, x)
+#define NETMSG_POP_(v) (memcpy(&(v), (const void*)_readingPacket, sizeof(v)), _readingPacket += sizeof(v), (v))
+#define NETMSG_POPU16() NETMSG_POP_(_readingOutU16)
+#define NETMSG_POPS16() NETMSG_POP_(_readingOutS16)
+#define NETMSG_POPU32() NETMSG_POP_(_readingOutU32)
+#define NETMSG_POPS32() NETMSG_POP_(_readingOutS32)
+#define NETMSG_POPF32() NETMSG_POP_(_readingOutFloat)
+#define NETMSG_POPVEC2() NETMSG_POP_(_readingOutV2)
+#define NETMSG_POPVEC3() NETMSG_POP_(_readingOutV3)
+#define NETMSG_POPVEC3I() NETMSG_POP_(_readingOutV3i)
+#define NETMSG_POPMAT34() NETMSG_POP_(_readingOutM34)
+#endif
+
 extern int jkGuiNetHost_bIsDedicated;
 
 void sithMulti_SetHandleridk(sithMultiHandler_t a1);

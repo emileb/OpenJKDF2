@@ -13,14 +13,18 @@
 macro(plat_initialize)
     message(STATUS "Targeting Android (OpenTouch)")
 
-    if(NOT ANDROID_ABI STREQUAL "arm64-v8a")
-        message(FATAL_ERROR "OpenJKDF2 on OpenTouch is arm64-v8a only (ARCH_64BIT), got ${ANDROID_ABI}")
+    if(NOT ANDROID_ABI STREQUAL "arm64-v8a" AND NOT ANDROID_ABI STREQUAL "armeabi-v7a")
+        message(FATAL_ERROR "OpenJKDF2 on OpenTouch supports arm64-v8a and armeabi-v7a, got ${ANDROID_ABI}")
     endif()
 
     # lib<BIN_NAME>.so is what the app's GameEngine.loadLibs loads.
     set(BIN_NAME "openjkdf2")
 
-    add_definitions(-DARCH_64BIT)
+    # The engine is natively 32-bit (decompiled x86); ARCH_64BIT only for arm64.
+    if(ANDROID_ABI STREQUAL "arm64-v8a")
+        add_definitions(-DARCH_64BIT)
+        set(TARGET_ANDROID_ARM64 TRUE)
+    endif()
     add_definitions(-DTARGET_ANDROID)
     add_definitions(-DTARGET_OPENTOUCH)
     add_definitions(-DLINUX)
@@ -42,7 +46,6 @@ macro(plat_initialize)
     set(TARGET_CAN_JKGM FALSE) # jkgm.cpp needs libpng
     set(OPENJKDF2_NO_ASAN TRUE)
     set(TARGET_ANDROID TRUE)
-    set(TARGET_ANDROID_ARM64 TRUE)
 
     # Stand in for build_sdl.cmake / build_openal.cmake (skipped by
     # config_platform_deps.cmake on this platform).
@@ -62,6 +65,12 @@ macro(plat_initialize)
     set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -std=c11 -fshort-wchar -Werror=implicit-function-declaration -Wno-unused-variable -Wno-parentheses")
     set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fshort-wchar")
     add_link_options(-fshort-wchar)
+
+    if(ANDROID_ABI STREQUAL "armeabi-v7a")
+        # Decompiled code reads file data through cast pointers; keep LDRD/LDM off possibly misaligned addresses.
+        set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -mllvm -arm-assume-misaligned-load-store")
+        set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -mllvm -arm-assume-misaligned-load-store")
+    endif()
 endmacro()
 
 macro(plat_specific_deps)
