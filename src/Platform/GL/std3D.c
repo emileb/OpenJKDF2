@@ -110,12 +110,18 @@ GLint attribute_coord3d, attribute_v_color, attribute_v_light, attribute_v_uv, a
 GLint uniform_mvp, uniform_tex, uniform_texEmiss, uniform_displacement_map, uniform_tex_mode, uniform_blend_mode, uniform_worldPalette, uniform_worldPaletteLights;
 GLint uniform_tint, uniform_filter, uniform_fade, uniform_add, uniform_emissiveFactor, uniform_albedoFactor;
 GLint uniform_light_mult, uniform_displacement_factor, uniform_iResolution;
+#ifdef TARGET_OPENTOUCH
+GLint uniform_write_gbuffer;
+#endif
 
 GLint programMenu_attribute_coord3d, programMenu_attribute_v_color, programMenu_attribute_v_uv, programMenu_attribute_v_norm;
 GLint programMenu_uniform_mvp, programMenu_uniform_tex, programMenu_uniform_displayPalette;
 
 std3DSimpleTexStage std3D_uiProgram;
 std3DSimpleTexStage std3D_texFboStage;
+#ifdef TARGET_OPENTOUCH
+std3DSimpleTexStage std3D_texFboCompStage; // Added: one-pass scene + emissive composite
+#endif
 std3DSimpleTexStage std3D_blurStage;
 std3DSimpleTexStage std3D_ssaoStage;
 std3DSimpleTexStage std3D_ssaoMixStage;
@@ -173,6 +179,216 @@ int std3D_bInitted = 0;
 rdColormap std3D_ui_colormap;
 int std3D_bReinitHudElements = 0;
 
+#ifdef TARGET_OPENTOUCH
+// GLES 3.0/3.1 can only render to RGBA16F with EXT_color_buffer_(half_)float. Without it (Mali-T720)
+// the FBO is incomplete and drawing goes straight to the window, zoomed: use RGBA8 there instead.
+static int std3D_bFloatColorBuffer = -1;
+static int std3D_HasFloatColorBuffer(void)
+{
+    if (std3D_bFloatColorBuffer < 0)
+    {
+        GLint major = 0, minor = 0, n = 0;
+        glGetIntegerv(GL_MAJOR_VERSION, &major);
+        glGetIntegerv(GL_MINOR_VERSION, &minor);
+        std3D_bFloatColorBuffer = (major > 3 || (major == 3 && minor >= 2));
+        glGetIntegerv(GL_NUM_EXTENSIONS, &n);
+        for (GLint i = 0; i < n && !std3D_bFloatColorBuffer; i++)
+        {
+            const char* pExt = (const char*)glGetStringi(GL_EXTENSIONS, i);
+            if (pExt && (!strcmp(pExt, "GL_EXT_color_buffer_float") || !strcmp(pExt, "GL_EXT_color_buffer_half_float")))
+                std3D_bFloatColorBuffer = 1;
+        }
+        stdPlatform_Printf("std3D: float colour buffers %s\n", std3D_bFloatColorBuffer ? "available" : "unavailable, using RGBA8 and no SSAO");
+    }
+    return std3D_bFloatColorBuffer;
+}
+#define STD3D_FLOAT_FORMAT (std3D_HasFloatColorBuffer() ? GL_RGBA16F : GL_RGBA8)
+#define STD3D_FLOAT_TYPE (std3D_HasFloatColorBuffer() ? GL_FLOAT : GL_UNSIGNED_BYTE)
+#else
+#define STD3D_FLOAT_FORMAT GL_RGBA16F
+#define STD3D_FLOAT_TYPE GL_FLOAT
+#endif
+
+#ifdef TARGET_OPENTOUCH
+// r_gpuProfile 1: GPU time per render stage from EXT_disjoint_timer_query (read back a few frames later,
+// so nothing stalls), plus the CPU time to issue each stage; logged as averages every 60 frames.
+#include <time.h>
+#define STD3D_GL_TIME_ELAPSED_EXT 0x88BF
+#define STD3D_GL_QUERY_RESULT_EXT 0x8866
+#define STD3D_GL_QUERY_RESULT_AVAILABLE_EXT 0x8867
+#define STD3D_GL_GPU_DISJOINT_EXT 0x8FBB
+#define STD3D_PROF_MAXQ 32
+#define STD3D_PROF_LAG 4
+
+typedef void (*std3D_PFNGenQueries)(GLsizei n, GLuint* ids);
+typedef void (*std3D_PFNBeginQuery)(GLenum target, GLuint id);
+typedef void (*std3D_PFNEndQuery)(GLenum target);
+typedef void (*std3D_PFNGetQueryObjectuiv)(GLuint id, GLenum pname, GLuint* params);
+typedef void (*std3D_PFNGetQueryObjectui64v)(GLuint id, GLenum pname, uint64_t* params);
+static std3D_PFNGenQueries std3D_glGenQueriesEXT;
+static std3D_PFNBeginQuery std3D_glBeginQueryEXT;
+static std3D_PFNEndQuery std3D_glEndQueryEXT;
+static std3D_PFNGetQueryObjectuiv std3D_glGetQueryObjectuivEXT;
+static std3D_PFNGetQueryObjectui64v std3D_glGetQueryObjectui64vEXT;
+
+typedef struct
+{
+    GLuint aQuery[STD3D_PROF_MAXQ];
+    int aStage[STD3D_PROF_MAXQ];
+    int num;
+} std3DProfFrame;
+
+static const char* std3D_aProfNames[STD3D_PROF_NUM] = {"world", "scenefbo", "ui", "swap"};
+static int std3D_profTimerOk = -1;
+static std3DProfFrame std3D_aProfFrames[STD3D_PROF_LAG];
+static int std3D_profRing = 0;
+static int std3D_profQueryOpen = 0;
+static double std3D_aProfGpuMs[STD3D_PROF_NUM];
+static double std3D_aProfCpuMs[STD3D_PROF_NUM];
+static double std3D_aProfT0[STD3D_PROF_NUM];
+static int std3D_profGpuFrames = 0;
+static double std3D_profFrameStart = 0.0;
+static double std3D_profFrameMs = 0.0;
+static int std3D_profFrames = 0;
+static int std3D_profCount[4]; // renderlist flushes, texture uploads, bitmap uploads, depth clears
+#define STD3D_PROF_COUNT(i) (std3D_profCount[i]++)
+
+static double std3D_ProfNowMs(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return ts.tv_sec * 1000.0 + ts.tv_nsec / 1000000.0;
+}
+
+static void std3D_ProfInitTimer(void)
+{
+    if (std3D_profTimerOk >= 0)
+        return;
+    std3D_profTimerOk = 0;
+
+    GLint n = 0;
+    int bHasExt = 0;
+    glGetIntegerv(GL_NUM_EXTENSIONS, &n);
+    for (GLint i = 0; i < n && !bHasExt; i++)
+    {
+        const char* pExt = (const char*)glGetStringi(GL_EXTENSIONS, i);
+        if (pExt && !strcmp(pExt, "GL_EXT_disjoint_timer_query"))
+            bHasExt = 1;
+    }
+    if (bHasExt)
+    {
+        std3D_glGenQueriesEXT = (std3D_PFNGenQueries)SDL_GL_GetProcAddress("glGenQueriesEXT");
+        std3D_glBeginQueryEXT = (std3D_PFNBeginQuery)SDL_GL_GetProcAddress("glBeginQueryEXT");
+        std3D_glEndQueryEXT = (std3D_PFNEndQuery)SDL_GL_GetProcAddress("glEndQueryEXT");
+        std3D_glGetQueryObjectuivEXT = (std3D_PFNGetQueryObjectuiv)SDL_GL_GetProcAddress("glGetQueryObjectuivEXT");
+        std3D_glGetQueryObjectui64vEXT = (std3D_PFNGetQueryObjectui64v)SDL_GL_GetProcAddress("glGetQueryObjectui64vEXT");
+        if (std3D_glGenQueriesEXT && std3D_glBeginQueryEXT && std3D_glEndQueryEXT && std3D_glGetQueryObjectuivEXT && std3D_glGetQueryObjectui64vEXT)
+        {
+            for (int i = 0; i < STD3D_PROF_LAG; i++)
+                std3D_glGenQueriesEXT(STD3D_PROF_MAXQ, std3D_aProfFrames[i].aQuery);
+            std3D_profTimerOk = 1;
+        }
+    }
+    stdPlatform_Printf("std3D prof: GPU timer queries %s\n", std3D_profTimerOk ? "available" : "unavailable, CPU times only");
+}
+
+void std3D_ProfBegin(int idx)
+{
+    if (!jkPlayer_gpuProfile) return;
+    std3D_ProfInitTimer();
+    std3D_aProfT0[idx] = std3D_ProfNowMs();
+    std3DProfFrame* pFrame = &std3D_aProfFrames[std3D_profRing];
+    if (std3D_profTimerOk && !std3D_profQueryOpen && pFrame->num < STD3D_PROF_MAXQ)
+    {
+        std3D_glBeginQueryEXT(STD3D_GL_TIME_ELAPSED_EXT, pFrame->aQuery[pFrame->num]);
+        pFrame->aStage[pFrame->num] = idx;
+        std3D_profQueryOpen = 1;
+    }
+}
+
+void std3D_ProfEnd(int idx)
+{
+    if (!jkPlayer_gpuProfile) return;
+    std3D_aProfCpuMs[idx] += std3D_ProfNowMs() - std3D_aProfT0[idx];
+    if (std3D_profQueryOpen)
+    {
+        std3D_glEndQueryEXT(STD3D_GL_TIME_ELAPSED_EXT);
+        std3D_aProfFrames[std3D_profRing].num++;
+        std3D_profQueryOpen = 0;
+    }
+}
+
+void std3D_ProfFrame(void)
+{
+    if (!jkPlayer_gpuProfile) {
+        std3D_profFrameStart = 0.0;
+        return;
+    }
+    double now = std3D_ProfNowMs();
+    if (std3D_profFrameStart > 0.0) {
+        std3D_profFrameMs += now - std3D_profFrameStart;
+        std3D_profFrames++;
+    }
+    std3D_profFrameStart = now;
+
+    if (std3D_profTimerOk > 0)
+    {
+        // Read the oldest frame's queries (STD3D_PROF_LAG-1 frames back) without waiting, then reuse its slot.
+        std3D_profRing = (std3D_profRing + 1) % STD3D_PROF_LAG;
+        std3DProfFrame* pFrame = &std3D_aProfFrames[std3D_profRing];
+        GLint disjoint = 0;
+        glGetIntegerv(STD3D_GL_GPU_DISJOINT_EXT, &disjoint);
+        int bAllReady = pFrame->num > 0 && !disjoint;
+        for (int i = 0; i < pFrame->num && bAllReady; i++)
+        {
+            GLuint ready = 0;
+            std3D_glGetQueryObjectuivEXT(pFrame->aQuery[i], STD3D_GL_QUERY_RESULT_AVAILABLE_EXT, &ready);
+            bAllReady = ready != 0;
+        }
+        if (bAllReady)
+        {
+            for (int i = 0; i < pFrame->num; i++)
+            {
+                uint64_t ns = 0;
+                std3D_glGetQueryObjectui64vEXT(pFrame->aQuery[i], STD3D_GL_QUERY_RESULT_EXT, &ns);
+                std3D_aProfGpuMs[pFrame->aStage[i]] += ns / 1000000.0;
+            }
+            std3D_profGpuFrames++;
+        }
+        pFrame->num = 0;
+    }
+
+    if (std3D_profFrames < 60)
+        return;
+
+    char line[640];
+    double gpuTotal = 0.0, cpuStages = 0.0;
+    int gpuFrames = std3D_profGpuFrames ? std3D_profGpuFrames : 1;
+    int len = snprintf(line, sizeof(line), "std3D prof: frame %.1f ms (%dx%d)", std3D_profFrameMs / std3D_profFrames, std3D_pFb ? std3D_pFb->w : 0, std3D_pFb ? std3D_pFb->h : 0);
+    for (int i = 0; i < STD3D_PROF_NUM; i++) {
+        gpuTotal += std3D_aProfGpuMs[i] / gpuFrames;
+        cpuStages += std3D_aProfCpuMs[i] / std3D_profFrames;
+        len += snprintf(line + len, sizeof(line) - len, " | %s gpu %.1f cpu %.1f", std3D_aProfNames[i], std3D_aProfGpuMs[i] / gpuFrames, std3D_aProfCpuMs[i] / std3D_profFrames);
+        std3D_aProfGpuMs[i] = std3D_aProfCpuMs[i] = 0.0;
+    }
+    len += snprintf(line + len, sizeof(line) - len, " | gpu total %.1f (%d frames) | cpu outside stages %.1f",
+                    gpuTotal, std3D_profGpuFrames, std3D_profFrameMs / std3D_profFrames - cpuStages);
+    snprintf(line + len, sizeof(line) - len, " | per frame: flushes %.1f, tex uploads %.1f, bitmap uploads %.1f, z clears %.1f",
+             (double)std3D_profCount[0] / std3D_profFrames, (double)std3D_profCount[1] / std3D_profFrames, (double)std3D_profCount[2] / std3D_profFrames, (double)std3D_profCount[3] / std3D_profFrames);
+    memset(std3D_profCount, 0, sizeof(std3D_profCount));
+    stdPlatform_Printf("%s\n", line);
+    std3D_profFrameMs = 0.0;
+    std3D_profFrames = 0;
+    std3D_profGpuFrames = 0;
+}
+#define STD3D_PROF_BEGIN(i) std3D_ProfBegin(i)
+#define STD3D_PROF_END(i) std3D_ProfEnd(i)
+#else
+#define STD3D_PROF_BEGIN(i)
+#define STD3D_PROF_END(i)
+#define STD3D_PROF_COUNT(i)
+#endif
+
 void std3D_generateIntermediateFbo(int32_t width, int32_t height, std3DIntermediateFbo* pFbo, int isFloat)
 {
     // Generate the framebuffer
@@ -191,7 +407,7 @@ void std3D_generateIntermediateFbo(int32_t width, int32_t height, std3DIntermedi
     // Set up our framebuffer texture
     glGenTextures(1, &pFbo->tex);
     glBindTexture(GL_TEXTURE_2D, pFbo->tex);
-    glTexImage2D(GL_TEXTURE_2D, 0, isFloat ? GL_RGBA16F : GL_RGBA8, width, height, 0, GL_RGBA, isFloat ? GL_FLOAT : GL_UNSIGNED_BYTE, NULL);
+    glTexImage2D(GL_TEXTURE_2D, 0, isFloat ? STD3D_FLOAT_FORMAT : GL_RGBA8, width, height, 0, GL_RGBA, isFloat ? STD3D_FLOAT_TYPE : GL_UNSIGNED_BYTE, NULL);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
@@ -231,6 +447,12 @@ void std3D_generateFramebuffer(int32_t width, int32_t height, std3DFramebuffer* 
     pFb->w = width;
     pFb->h = height;
 
+#ifdef TARGET_OPENTOUCH
+    // SSAO reads view-space positions from tex2, which RGBA8 can't hold.
+    if (!std3D_HasFloatColorBuffer())
+        jkPlayer_enableSSAO = 0;
+#endif
+
     glActiveTexture(GL_TEXTURE0);
 
     glGenFramebuffers(1, &pFb->fbo);
@@ -251,7 +473,7 @@ void std3D_generateFramebuffer(int32_t width, int32_t height, std3DFramebuffer* 
     // Set up our emissive fb texture
     glGenTextures(1, &pFb->tex1);
     glBindTexture(GL_TEXTURE_2D, pFb->tex1);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, width, height, 0, GL_RGBA, GL_FLOAT, NULL);
+    glTexImage2D(GL_TEXTURE_2D, 0, STD3D_FLOAT_FORMAT, width, height, 0, GL_RGBA, STD3D_FLOAT_TYPE, NULL);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
@@ -267,7 +489,7 @@ void std3D_generateFramebuffer(int32_t width, int32_t height, std3DFramebuffer* 
     // Set up our position fb texture
     glGenTextures(1, &pFb->tex2);
     glBindTexture(GL_TEXTURE_2D, pFb->tex2);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, width, height, 0, GL_RGBA, GL_FLOAT, NULL);
+    glTexImage2D(GL_TEXTURE_2D, 0, STD3D_FLOAT_FORMAT, width, height, 0, GL_RGBA, STD3D_FLOAT_TYPE, NULL);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
@@ -279,7 +501,7 @@ void std3D_generateFramebuffer(int32_t width, int32_t height, std3DFramebuffer* 
     // Set up our normal fb texture
     glGenTextures(1, &pFb->tex3);
     glBindTexture(GL_TEXTURE_2D, pFb->tex3);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, width, height, 0, GL_RGBA, GL_FLOAT, NULL);
+    glTexImage2D(GL_TEXTURE_2D, 0, STD3D_FLOAT_FORMAT, width, height, 0, GL_RGBA, STD3D_FLOAT_TYPE, NULL);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
@@ -470,10 +692,21 @@ int init_resources()
     std3D_activeFb = 1;
     std3D_pFb = &std3D_framebuffers[0];
     
+#ifdef TARGET_OPENTOUCH
+    // GPUs without float render targets (old Mali) are also the slow ones: mediump fragment shaders there.
+    extern int shader_utils_bLowPrecisionFrag;
+    shader_utils_bLowPrecisionFrag = !std3D_HasFloatColorBuffer();
+    stdPlatform_Printf("std3D: fragment shaders %s\n", shader_utils_bLowPrecisionFrag ? "mediump" : "default precision");
+#endif
     if ((programDefault = std3D_loadProgram("shaders/default")) == 0) return false;
     if ((programMenu = std3D_loadProgram("shaders/menu")) == 0) return false;
     if (!std3D_loadSimpleTexProgram("shaders/ui", &std3D_uiProgram)) return false;
     if (!std3D_loadSimpleTexProgram("shaders/texfbo", &std3D_texFboStage)) return false;
+#ifdef TARGET_OPENTOUCH
+    memset(&std3D_texFboCompStage, 0, sizeof(std3D_texFboCompStage));
+    if (!std3D_loadSimpleTexProgram("shaders/texfbo_comp", &std3D_texFboCompStage))
+        std3D_texFboCompStage.program = 0; // falls back to the two-pass composite
+#endif
     if (!std3D_loadSimpleTexProgram("shaders/blur", &std3D_blurStage)) return false;
     if (!std3D_loadSimpleTexProgram("shaders/ssao", &std3D_ssaoStage)) return false;
     if (!std3D_loadSimpleTexProgram("shaders/ssao_mix", &std3D_ssaoMixStage)) return false;
@@ -500,6 +733,9 @@ int init_resources()
     uniform_light_mult = std3D_tryFindUniform(programDefault, "light_mult");
     uniform_displacement_factor = std3D_tryFindUniform(programDefault, "displacement_factor");
     uniform_iResolution = std3D_tryFindUniform(programDefault, "iResolution");
+#ifdef TARGET_OPENTOUCH
+    uniform_write_gbuffer = std3D_tryFindUniform(programDefault, "write_gbuffer");
+#endif
     
     programMenu_attribute_coord3d = std3D_tryFindAttribute(programMenu, "coord3d");
     programMenu_attribute_v_color = std3D_tryFindAttribute(programMenu, "v_color");
@@ -762,6 +998,19 @@ int std3D_StartScene()
     std3D_swapFramebuffers();
     
     double supersample_level = jkPlayer_ssaaMultiple; // Can also be set lower
+#ifdef TARGET_OPENTOUCH
+    // Added: when the host enlarged the framebuffer to the 640x480 menu minimum, draw the world at the size
+    // the player chose (OPENTOUCH_RENDER_SCALE = chosen / framebuffer).
+    static double std3D_openTouchRenderScale = -1.0;
+    if (std3D_openTouchRenderScale < 0.0)
+    {
+        const char* pScale = getenv("OPENTOUCH_RENDER_SCALE");
+        double scale = pScale ? atof(pScale) : 1.0;
+        std3D_openTouchRenderScale = (scale > 0.0 && scale <= 1.0) ? scale : 1.0;
+        stdPlatform_Printf("std3D: world render scale %.3f\n", std3D_openTouchRenderScale);
+    }
+    supersample_level *= std3D_openTouchRenderScale;
+#endif
     int32_t tex_w = (int32_t)((double)Window_xSize * supersample_level);
     int32_t tex_h = (int32_t)((double)Window_ySize * supersample_level);
 
@@ -1207,7 +1456,10 @@ void std3D_DrawMenu()
     if (Main_bHeadless) return;
 
     //printf("Draw menu\n");
+    STD3D_PROF_BEGIN(STD3D_PROF_SCENEFBO);
     std3D_DrawSceneFbo();
+    STD3D_PROF_END(STD3D_PROF_SCENEFBO);
+    STD3D_PROF_BEGIN(STD3D_PROF_UI);
     //glFlush();
 
     // When the software renderer presented the world this frame, its buffer already contains the HUD
@@ -1557,7 +1809,11 @@ void std3D_DrawMenu()
     glBufferData(GL_ELEMENT_ARRAY_BUFFER, GL_tmpTrisAmt * 3 * sizeof(GLushort), menu_data_elements, GL_STREAM_DRAW);
 
     int tris_size = 0;  
+#ifdef TARGET_OPENTOUCH
+    tris_size = GL_tmpTrisAmt * 3 * sizeof(GLushort); // Added: the size just uploaded; no buffer query
+#else
     glGetBufferParameteriv(GL_ELEMENT_ARRAY_BUFFER, GL_BUFFER_SIZE, &tris_size);
+#endif
     glDrawElements(GL_TRIANGLES, tris_size / sizeof(GLushort), GL_UNSIGNED_SHORT, 0);
 
     glDisableVertexAttribArray(programMenu_attribute_v_uv);
@@ -1568,6 +1824,7 @@ void std3D_DrawMenu()
     std3D_DrawUIRenderList();
 
     last_flags = 0;
+    STD3D_PROF_END(STD3D_PROF_UI);
 }
 
 void std3D_DrawMapOverlay()
@@ -1696,7 +1953,11 @@ void std3D_DrawMapOverlay()
     glBufferData(GL_ELEMENT_ARRAY_BUFFER, GL_tmpTrisAmt * 3 * sizeof(GLushort), menu_data_elements, GL_STREAM_DRAW);
 
     int tris_size = 0;  
+#ifdef TARGET_OPENTOUCH
+    tris_size = GL_tmpTrisAmt * 3 * sizeof(GLushort); // Added: the size just uploaded; no buffer query
+#else
     glGetBufferParameteriv(GL_ELEMENT_ARRAY_BUFFER, GL_BUFFER_SIZE, &tris_size);
+#endif
     glDrawElements(GL_TRIANGLES, tris_size / sizeof(GLushort), GL_UNSIGNED_SHORT, 0);
 
     glDisableVertexAttribArray(programMenu_attribute_v_uv);
@@ -2358,7 +2619,11 @@ void std3D_DrawSimpleTex(std3DSimpleTexStage* pStage, std3DIntermediateFbo* pFbo
     glBufferData(GL_ELEMENT_ARRAY_BUFFER, GL_tmpTrisAmt * 3 * sizeof(GLushort), data_elements, GL_STREAM_DRAW);
 
     int tris_size;  
+#ifdef TARGET_OPENTOUCH
+    tris_size = GL_tmpTrisAmt * 3 * sizeof(GLushort); // Added: the size just uploaded; no buffer query
+#else
     glGetBufferParameteriv(GL_ELEMENT_ARRAY_BUFFER, GL_BUFFER_SIZE, &tris_size);
+#endif
     glDrawElements(GL_TRIANGLES, tris_size / sizeof(GLushort), GL_UNSIGNED_SHORT, 0);
 
     glDisableVertexAttribArray(pStage->attribute_v_uv);
@@ -2427,6 +2692,18 @@ void std3D_DrawSceneFbo()
         glBindFramebuffer(GL_FRAMEBUFFER, std3D_pFb->ssaoBlur2.fbo);
         glClear( GL_COLOR_BUFFER_BIT );
     }
+
+#ifdef TARGET_OPENTOUCH
+    if (!draw_ssao && !draw_bloom && std3D_texFboCompStage.program)
+    {
+        // Added: scene + emissive in one full-screen pass instead of two blended ones.
+        glDisable(GL_BLEND);
+        std3D_DrawSimpleTex(&std3D_texFboCompStage, &std3D_pFb->window, std3D_pFb->tex0, std3D_pFb->tex1, 0, 1.0, 1.0, jkPlayer_gamma, 0);
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        return;
+    }
+#endif
 
     float rad_scale = (float)std3D_pFb->w / 640.0;
 
@@ -2563,11 +2840,20 @@ void std3D_DrawRenderList()
     if (Main_bHeadless) return;
 
     //printf("Draw render list\n");
+    STD3D_PROF_BEGIN(STD3D_PROF_WORLD);
+    STD3D_PROF_COUNT(0);
     glBindFramebuffer(GL_FRAMEBUFFER, std3D_pFb->fbo);
     glUseProgram(programDefault);
 
     GLenum bufs[4] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1, GL_COLOR_ATTACHMENT2, GL_COLOR_ATTACHMENT3};
+#ifdef TARGET_OPENTOUCH
+    // Added: positions/normals (attachments 2, 3) are only read by SSAO; don't compute or write them otherwise.
+    int writeGbuffer = jkPlayer_enableSSAO && (std3D_pFb->enable_extra & 2);
+    glUniform1i(uniform_write_gbuffer, writeGbuffer);
+    glDrawBuffers(writeGbuffer ? 4 : 2, bufs);
+#else
     glDrawBuffers(4, bufs);
+#endif
     
     last_tex = NULL;
 
@@ -2904,7 +3190,11 @@ void std3D_DrawRenderList()
     glBufferData(GL_ELEMENT_ARRAY_BUFFER, GL_tmpLinesAmt * 2 * sizeof(GLushort), world_data_elements, GL_STREAM_DRAW);
 
     int lines_size;
+#ifdef TARGET_OPENTOUCH
+    lines_size = GL_tmpLinesAmt * 2 * sizeof(GLushort); // Added: the size just uploaded; no buffer query
+#else
     glGetBufferParameteriv(GL_ELEMENT_ARRAY_BUFFER, GL_BUFFER_SIZE, &lines_size);
+#endif
     glDrawElements(GL_LINES, lines_size / sizeof(GLushort), GL_UNSIGNED_SHORT, 0);
 #endif
         
@@ -2913,6 +3203,7 @@ void std3D_DrawRenderList()
     glCullFace(GL_FRONT);
     
     std3D_ResetRenderList();
+    STD3D_PROF_END(STD3D_PROF_WORLD);
 }
 
 int std3D_SetCurrentPalette(rdColor24 *a1, int a2)
@@ -3008,6 +3299,7 @@ int std3D_ClearZBuffer()
     // (scene start + the POV weapon's clear) so the software path stays in lockstep with the HW one.
     rdZRaster_ClearZBuffer();
 #endif
+    STD3D_PROF_COUNT(3);
     glDepthMask(GL_TRUE);
     glBindFramebuffer(GL_FRAMEBUFFER, std3D_pFb->fbo);
     glClear(GL_DEPTH_BUFFER_BIT);
@@ -3018,6 +3310,7 @@ int std3D_AddToTextureCache(tVBuffer *vbuf, rdDDrawSurface *texture, int is_alph
 {
     if (Main_bHeadless) return 1;
     if (!vbuf || !texture) return 1;
+    STD3D_PROF_COUNT(1);
     if (texture->texture_loaded) return 1;
 
     if (std3D_loadedTexturesAmt >= STD3D_MAX_TEXTURES) {
@@ -3222,6 +3515,7 @@ int std3D_AddBitmapToTextureCache(stdBitmap *texture, int mipIdx, int is_alpha_t
     if (!texture) return 1;
     if (mipIdx >= texture->numMips) return 1;
     if (!texture->abLoadedToGPU || texture->abLoadedToGPU[mipIdx]) return 1;
+    STD3D_PROF_COUNT(2);
 
     tVBuffer *vbuf = texture->mipSurfaces[mipIdx];
      if (!vbuf) return 1;

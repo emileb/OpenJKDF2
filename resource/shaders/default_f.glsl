@@ -13,10 +13,10 @@ float modI(float a,float b) {
     return floor(m+0.5);
 }
 
-vec4 impl_textureGather(sampler2D tex, vec2 uv)
+vec4 impl_textureGather(sampler2D tex, highp vec2 uv)
 {
     ivec2 idims = textureSize(tex,0) - ivec2(1, 1);
-    vec2 dims = vec2(idims);
+    highp vec2 dims = vec2(idims);
 
     ivec2 base = ivec2(dims*uv);
     if (base.x < 0) {
@@ -64,11 +64,12 @@ uniform vec4 albedoFactor;
 uniform float displacement_factor;
 uniform float light_mult;
 uniform vec2 iResolution;
+uniform int write_gbuffer; // Added (OpenTouch): positions/normals are only needed for SSAO
 
 in vec4 f_color;
 in float f_light;
-in vec2 f_uv;
-in vec3 f_coord;
+in highp vec2 f_uv; // highp: texture coordinates and positions keep full precision when the default is mediump
+in highp vec3 f_coord;
 
 layout(location = 0) out vec4 fragColor;
 layout(location = 1) out vec4 fragColorEmiss;
@@ -81,13 +82,13 @@ float luminance(vec3 c_rgb)
     return dot(c_rgb, W);
 }
 
-vec3 normals(vec3 pos) {
-    vec3 fdx = dFdx(pos);
-    vec3 fdy = dFdy(pos);
+highp vec3 normals(highp vec3 pos) {
+    highp vec3 fdx = dFdx(pos);
+    highp vec3 fdy = dFdy(pos);
     return normalize(cross(fdx, fdy));
 }
 
-mat3 construct_tbn(vec3 vp_normal, vec3 adjusted_coords)
+highp mat3 construct_tbn(highp vec3 vp_normal, highp vec3 adjusted_coords)
 {
     vec3 n = normalize(vp_normal);
 
@@ -106,14 +107,14 @@ mat3 construct_tbn(vec3 vp_normal, vec3 adjusted_coords)
     return mat3(t * invmax, b * invmax, n);
 }
 
-vec2 parallax_mapping(vec2 tc, vec3 vp_normal, vec3 adjusted_coords)
+highp vec2 parallax_mapping(highp vec2 tc, highp vec3 vp_normal, highp vec3 adjusted_coords)
 {
     /*if (f_coord.x < 0.5) {
         return tc;
     }*/
 
     // The injector world space view position is always considered (0, 0, 0):
-    vec3 view_dir = -normalize(transpose(construct_tbn(vp_normal, adjusted_coords)) * adjusted_coords);
+    highp vec3 view_dir = -normalize(transpose(construct_tbn(vp_normal, adjusted_coords)) * adjusted_coords);
 
     const float min_layers = 32.0;
     const float max_layers = 128.0;
@@ -121,10 +122,10 @@ vec2 parallax_mapping(vec2 tc, vec3 vp_normal, vec3 adjusted_coords)
 
     float layer_depth = 1.0 / num_layers;
     float current_layer_depth = 0.0;
-    vec2 shift_per_layer = (view_dir.xy / view_dir.z) * displacement_factor;
-    vec2 d_tc = shift_per_layer / num_layers;
+    highp vec2 shift_per_layer = (view_dir.xy / view_dir.z) * displacement_factor;
+    highp vec2 d_tc = shift_per_layer / num_layers;
 
-    vec2 current_tc = tc;
+    highp vec2 current_tc = tc;
     float current_sample = texture(displacement_map, current_tc).r;
 
     while(current_layer_depth < current_sample) {
@@ -133,13 +134,13 @@ vec2 parallax_mapping(vec2 tc, vec3 vp_normal, vec3 adjusted_coords)
         current_layer_depth += layer_depth;
     }
 
-    vec2 prev_tc = current_tc + d_tc;
+    highp vec2 prev_tc = current_tc + d_tc;
 
     float after_col_depth = current_sample - current_layer_depth;
     float before_col_depth = texture(displacement_map, prev_tc).r - current_layer_depth + layer_depth;
 
     float a = after_col_depth / (after_col_depth - before_col_depth);
-    vec2 adj_tc = mix(current_tc, prev_tc, a);
+    highp vec2 adj_tc = mix(current_tc, prev_tc, a);
 
     return adj_tc;
 }
@@ -148,14 +149,14 @@ vec2 parallax_mapping(vec2 tc, vec3 vp_normal, vec3 adjusted_coords)
 vec4 bilinear_paletted()
 {
     // Get texture size in pixels:
-    vec2 colorTextureSize = vec2(textureSize(tex, 0));
+    highp vec2 colorTextureSize = vec2(textureSize(tex, 0));
 
     // Convert UV coordinates to pixel coordinates and get pixel index of top left pixel (assuming UVs are relative to top left corner of texture)
-    vec2 pixCoord = f_uv * colorTextureSize - 0.5f;    // First pixel goes from -0.5 to +0.4999 (0.0 is center) last pixel goes from (size - 1.5) to (size - 0.5000001)
-    vec2 originPixCoord = floor(pixCoord);              // Pixel index coordinates of bottom left pixel of set of 4 we will be blending
+    highp vec2 pixCoord = f_uv * colorTextureSize - 0.5f;    // First pixel goes from -0.5 to +0.4999 (0.0 is center) last pixel goes from (size - 1.5) to (size - 0.5000001)
+    highp vec2 originPixCoord = floor(pixCoord);              // Pixel index coordinates of bottom left pixel of set of 4 we will be blending
 
     // For Gather we want UV coordinates of bottom right corner of top left pixel
-    vec2 gUV = (originPixCoord + 1.0f) / colorTextureSize;
+    highp vec2 gUV = (originPixCoord + 1.0f) / colorTextureSize;
 
     vec4 gIndex   = impl_textureGather(tex, gUV);
 
@@ -203,14 +204,14 @@ vec4 bilinear_paletted_light(float index)
     float light_idx = light / LIGHT_DIVISOR;
 
     // Get texture size in pixels:
-    vec2 colorTextureSize = vec2(textureSize(tex, 0));
+    highp vec2 colorTextureSize = vec2(textureSize(tex, 0));
 
     // Convert UV coordinates to pixel coordinates and get pixel index of top left pixel (assuming UVs are relative to top left corner of texture)
-    vec2 pixCoord = f_uv * colorTextureSize - 0.5f;    // First pixel goes from -0.5 to +0.4999 (0.0 is center) last pixel goes from (size - 1.5) to (size - 0.5000001)
-    vec2 originPixCoord = floor(pixCoord);              // Pixel index coordinates of bottom left pixel of set of 4 we will be blending
+    highp vec2 pixCoord = f_uv * colorTextureSize - 0.5f;    // First pixel goes from -0.5 to +0.4999 (0.0 is center) last pixel goes from (size - 1.5) to (size - 0.5000001)
+    highp vec2 originPixCoord = floor(pixCoord);              // Pixel index coordinates of bottom left pixel of set of 4 we will be blending
 
     // For Gather we want UV coordinates of bottom right corner of top left pixel
-    vec2 gUV = (originPixCoord + 1.0f) / colorTextureSize;
+    highp vec2 gUV = (originPixCoord + 1.0f) / colorTextureSize;
 
     vec4 gIndex   = impl_textureGather(tex, gUV);
 
@@ -248,15 +249,19 @@ vec4 bilinear_paletted_light(float index)
 
 void main(void)
 {
-    float originalZ = gl_FragCoord.z / gl_FragCoord.w;
-    vec3 adjusted_coords = vec3(f_coord.x/iResolution.x, f_coord.y/iResolution.y, originalZ);
-    vec3 adjusted_coords_norms = vec3(gl_FragCoord.x/iResolution.x, gl_FragCoord.y/iResolution.y, 1.0/gl_FragCoord.z);
-    vec3 adjusted_coords_parallax = vec3(adjusted_coords_norms.x - 0.5, adjusted_coords_norms.y - 0.5, gl_FragCoord.z);
-    vec3 face_normals = normals(adjusted_coords_norms);
-    vec3 face_normals_parallax = normals(adjusted_coords_parallax);
+    highp float originalZ = gl_FragCoord.z / gl_FragCoord.w;
+    highp vec3 adjusted_coords = vec3(f_coord.x/iResolution.x, f_coord.y/iResolution.y, originalZ);
+    highp vec3 adjusted_coords_norms = vec3(gl_FragCoord.x/iResolution.x, gl_FragCoord.y/iResolution.y, 1.0/gl_FragCoord.z);
+    // Added: derivatives only where they're used (both branches are uniform, so dFdx stays defined).
+    highp vec3 face_normals = vec3(0.0, 0.0, 0.0);
+    if (write_gbuffer != 0) {
+        face_normals = normals(adjusted_coords_norms);
+    }
 
-    vec2 adj_texcoords = f_uv;
+    highp vec2 adj_texcoords = f_uv;
     if(displacement_factor != 0.0) {
+        highp vec3 adjusted_coords_parallax = vec3(adjusted_coords_norms.x - 0.5, adjusted_coords_norms.y - 0.5, gl_FragCoord.z);
+        highp vec3 face_normals_parallax = normals(adjusted_coords_parallax);
         adj_texcoords = parallax_mapping(f_uv, face_normals_parallax, adjusted_coords_parallax);
     }
 
@@ -429,5 +434,8 @@ void main(void)
 
     fragColorPos = vec4(adjusted_coords.x, adjusted_coords.y, adjusted_coords.z, should_write_normals);
     fragColorNormal = vec4(face_normals, should_write_normals);
+#ifndef GL_ES
+    // Added: writing gl_FragDepth (even unchanged) disables early depth test; costly on mobile GPUs.
     gl_FragDepth = gl_FragCoord.z;
+#endif
 }

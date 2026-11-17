@@ -1273,7 +1273,16 @@ void Window_SdlVblank()
 #ifdef ARCH_WASM
     if (!jkGuiBuildMulti_bRendering)
 #endif
+    {
+#ifdef TARGET_OPENTOUCH
+    std3D_ProfBegin(STD3D_PROF_SWAP);
+#endif
     SDL_GL_SwapWindow(displayWindow);
+#ifdef TARGET_OPENTOUCH
+    std3D_ProfEnd(STD3D_PROF_SWAP);
+    std3D_ProfFrame();
+#endif
+    }
     //uint32_t after = stdPlatform_GetTimeMsec();
     //printf("%u %u\n", after-before, before-roundtrip);
 

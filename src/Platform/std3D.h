@@ -140,6 +140,14 @@ void std3D_DrawUIClearedRect(uint8_t palIdx, rdRect* dstRect);
 void std3D_DrawUIClearedRectRGBA(uint8_t color_r, uint8_t color_g, uint8_t color_b, uint8_t color_a, rdRect* dstRect);
 int std3D_IsReady();
 
+#ifdef TARGET_OPENTOUCH
+// Added: r_gpuProfile stage timing (glFinish-synced).
+enum { STD3D_PROF_WORLD, STD3D_PROF_SCENEFBO, STD3D_PROF_UI, STD3D_PROF_SWAP, STD3D_PROF_NUM };
+void std3D_ProfBegin(int idx);
+void std3D_ProfEnd(int idx);
+void std3D_ProfFrame(void);
+#endif
+
 #ifdef __cplusplus
 }
 #endif

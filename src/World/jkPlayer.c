@@ -55,6 +55,9 @@ int jkPlayer_enableOrigAspect = 0;
 int jkPlayer_enableBloom = 0;
 int jkPlayer_enableSSAO = 0;
 int jkPlayer_fpslimit = 0;
+#ifdef TARGET_OPENTOUCH
+int jkPlayer_gpuProfile = 0; // Added: r_gpuProfile, per-stage GL timings in the log
+#endif
 int jkPlayer_enableVsync = 1;
 flex_t jkPlayer_ssaaMultiple = 1.0;
 flex_t jkPlayer_gamma = 1.0;
@@ -180,6 +183,9 @@ void jkPlayer_StartupVars()
     sithCvar_RegisterBool("r_enableBloom",              0,                          &jkPlayer_enableBloom,              CVARFLAG_LOCAL);
     sithCvar_RegisterBool("r_enableSSAO",               0,                          &jkPlayer_enableSSAO,               CVARFLAG_LOCAL);
     sithCvar_RegisterInt("r_fpslimit",                  0,                          &jkPlayer_fpslimit,                 CVARFLAG_LOCAL);
+#ifdef TARGET_OPENTOUCH
+    sithCvar_RegisterInt("r_gpuProfile",                0,                          &jkPlayer_gpuProfile,               CVARFLAG_LOCAL);
+#endif
     sithCvar_RegisterBool("r_enableVsync",              1,                          &jkPlayer_enableVsync,              CVARFLAG_LOCAL);
     sithCvar_RegisterFlex("r_ssaaMultiple",             1.0,                        &jkPlayer_ssaaMultiple,             CVARFLAG_LOCAL);
     sithCvar_RegisterFlex("r_gamma",                    1.0,                        &jkPlayer_gamma,                    CVARFLAG_LOCAL);

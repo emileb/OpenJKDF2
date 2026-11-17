@@ -73,6 +73,11 @@ GLuint load_shader_file(const char* filepath, GLenum type)
 /**
  * Compile the shader from file 'filename', with error handling
  */
+#ifdef TARGET_OPENTOUCH
+// Added: fragment shaders default to mediump on GPUs where std3D asks for it (old Mali: FP16 runs twice as fast).
+int shader_utils_bLowPrecisionFrag = 0;
+#endif
+
 GLuint create_shader(const char* shader, GLenum type) {
 	const GLchar* source = (const GLchar*)shader;
 	GLuint res = glCreateShader(type);
@@ -131,6 +136,10 @@ GLuint create_shader(const char* shader, GLenum type) {
 		"#  define mediump                   \n"
 		"#  define highp                     \n"
 		"#endif                              \n";
+#ifdef TARGET_OPENTOUCH
+	if (type == GL_FRAGMENT_SHADER && shader_utils_bLowPrecisionFrag)
+		precision = "precision mediump float;\n";
+#endif
 
 	const GLchar* sources[] = {
 		version,

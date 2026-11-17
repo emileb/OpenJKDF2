@@ -140,6 +140,9 @@ extern int jkPlayer_enableTextureFilter;
 extern int jkPlayer_enableOrigAspect;
 extern int jkPlayer_enableBloom;
 extern int jkPlayer_fpslimit;
+#ifdef TARGET_OPENTOUCH
+extern int jkPlayer_gpuProfile;
+#endif
 extern int jkPlayer_enableVsync;
 extern flex_t jkPlayer_ssaaMultiple;
 extern int jkPlayer_enableSSAO;

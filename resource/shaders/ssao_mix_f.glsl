@@ -46,5 +46,6 @@ void main(void)
     fragColor = vec4(scaleFactor * color.rgb * sampled_color.rgb, sampled_color.a);
 #endif
 
-    fragColor.rgb = pow(fragColor.rgb, vec3(1.0/param3));
+    if (param3 != 1.0) // Added: skip gamma at the default 1.0 (pow is slow on mobile GPUs)
+        fragColor.rgb = pow(fragColor.rgb, vec3(1.0/param3));
 }

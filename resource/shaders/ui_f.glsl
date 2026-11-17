@@ -24,7 +24,8 @@ void main(void)
     }
 
     fragColor = sampled_color * vertex_color;
-    fragColor.rgb = pow(fragColor.rgb, vec3(1.0/param3));
+    if (param3 != 1.0) // Added: skip gamma at the default 1.0 (pow is slow on mobile GPUs)
+        fragColor.rgb = pow(fragColor.rgb, vec3(1.0/param3));
     fragColor.rgba = clamp(fragColor.rgba, 0.0, 1.0);
     //fragColor = vec4(0.0, 0.0, 0.0, 1.0);
 }
