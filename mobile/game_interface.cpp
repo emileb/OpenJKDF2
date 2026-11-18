@@ -35,6 +35,7 @@ extern "C" {
 #include "Gameplay/sithPlayer.h"
 #include "Gameplay/sithInventory.h"
 #include "World/sithWeapon.h"
+#include "Main/jkQuakeConsole.h"
 }
 
 #define LOG_TAG "OpenJKDF2"
@@ -170,6 +171,21 @@ static volatile float s_yawMouse, s_pitchMouse;
 // Force power picked from the touch panel; selected on the engine thread.
 static volatile int s_forceSelectBin = -1;
 
+// Quick commands, run on the engine thread.
+static pthread_mutex_t s_cmdLock = PTHREAD_MUTEX_INITIALIZER;
+static char s_cmdQueue[8][256];
+static int s_cmdCount = 0;
+
+// Keys sent by the user-bindable custom buttons: ones the game leaves unbound.
+static const SDL_Scancode s_customKeys[26] = {
+    SDL_SCANCODE_H, SDL_SCANCODE_I, SDL_SCANCODE_J, SDL_SCANCODE_K, SDL_SCANCODE_L,
+    SDL_SCANCODE_M, SDL_SCANCODE_N, SDL_SCANCODE_O, SDL_SCANCODE_P, SDL_SCANCODE_U,
+    SDL_SCANCODE_B, SDL_SCANCODE_Y, SDL_SCANCODE_COMMA, SDL_SCANCODE_BACKSLASH,
+    SDL_SCANCODE_KP_7, SDL_SCANCODE_KP_9, SDL_SCANCODE_KP_6, SDL_SCANCODE_KP_DIVIDE,
+    SDL_SCANCODE_KP_MULTIPLY, SDL_SCANCODE_KP_PERIOD, SDL_SCANCODE_F10, SDL_SCANCODE_F13,
+    SDL_SCANCODE_F14, SDL_SCANCODE_F15, SDL_SCANCODE_KP_EQUALS, SDL_SCANCODE_KP_ENTER,
+};
+
 // Look sensitivities. Mouse: screen fraction -> mouse counts (same numbers as
 // TFE). Joystick: base already scales by the touch sensitivities; the engine
 // reads a held turn key as 1.5, so map a full stick onto about that.
@@ -279,6 +295,15 @@ extern "C" void OpenTouch_TouchBeginFrame(void)
         if (sithPlayer_g_pLocalPlayerThing)
             sithInventory_SelectPower(sithPlayer_g_pLocalPlayerThing, bin);
     }
+
+    if (s_cmdCount)
+    {
+        pthread_mutex_lock(&s_cmdLock);
+        for (int i = 0; i < s_cmdCount; i++)
+            jkQuakeConsole_ExecuteCommand(s_cmdQueue[i]);
+        s_cmdCount = 0;
+        pthread_mutex_unlock(&s_cmdLock);
+    }
 }
 
 // Does the player currently have this force power (for dimming the panel)?
@@ -294,14 +319,10 @@ extern "C" int PortableGetForcePowerKnown(int forceAction)
 
 void PortableAction(int state, int action)
 {
-    // Generic user-bindable buttons: a fixed scancode the player can bind in-game.
-    // 0-9 -> keypad 1-0, 10-25 -> A-P.
+    // Generic user-bindable buttons: a fixed key the player can bind in-game.
     if (action >= PORT_ACT_CUSTOM_0 && action <= PORT_ACT_CUSTOM_25)
     {
-        if (action <= PORT_ACT_CUSTOM_9)
-            sendKey(state, (SDL_Scancode) (SDL_SCANCODE_KP_1 + action - PORT_ACT_CUSTOM_0));
-        else
-            sendKey(state, (SDL_Scancode) (SDL_SCANCODE_A + action - PORT_ACT_CUSTOM_10));
+        sendKey(state, s_customKeys[action - PORT_ACT_CUSTOM_0]);
         return;
     }
 
@@ -329,6 +350,7 @@ void PortableAction(int state, int action)
         case PORT_ACT_MENU_ABORT:
         case PORT_ACT_MENU_SHOW:    sendKey(state, SDL_SCANCODE_ESCAPE); return;
         case PORT_ACT_MENU_CONFIRM: sendKey(state, SDL_SCANCODE_Y); return;
+        case PORT_ACT_CONSOLE:      sendKey(state, SDL_SCANCODE_GRAVE); return;
 
         case PORT_ACT_MOUSE_LEFT:   MouseButton(state, BUTTON_PRIMARY); return;
         case PORT_ACT_MOUSE_RIGHT:  MouseButton(state, BUTTON_SECONDARY); return;
@@ -456,6 +478,13 @@ void PortableMouseButton(int state, int button, float dx, float dy)
 
 void PortableCommand(const char *cmd)
 {
+    pthread_mutex_lock(&s_cmdLock);
+    if (s_cmdCount < (int) (sizeof(s_cmdQueue) / sizeof(s_cmdQueue[0])))
+    {
+        snprintf(s_cmdQueue[s_cmdCount], sizeof(s_cmdQueue[0]), "%s", cmd);
+        s_cmdCount++;
+    }
+    pthread_mutex_unlock(&s_cmdLock);
 }
 
 void PortableAutomapControl(float zoom, float x, float y)
@@ -481,7 +510,8 @@ touchscreemode_t PortableGetScreenMode()
 {
     // A GUI menu can be up in any game mode (e.g. the post-load "OK" dialog and
     // the escape menu are shown while the mode is already GAMEPLAY).
-    if (jkGuiRend_IsMenuActive())
+    // The console shade takes all input: show the menu bar (keyboard, ~ to close).
+    if (jkGuiRend_IsMenuActive() || jkQuakeConsole_bOpen)
         return TS_MENU;
 
     switch (jkSmack_GetCurrentGuiState())
@@ -489,16 +519,15 @@ touchscreemode_t PortableGetScreenMode()
         case JK_GAMEMODE_GAMEPLAY:
             return TS_GAME;
 
-        // Smacker cutscenes and the choice screens: a tap skips them.
+        // Cutscene videos: a tap skips them.
         case JK_GAMEMODE_VIDEO:
         case JK_GAMEMODE_VIDEO2:
         case JK_GAMEMODE_VIDEO3:
         case JK_GAMEMODE_VIDEO4:
-        case JK_GAMEMODE_CUTSCENE:
         case JK_GAMEMODE_MOTS_CUTSCENE:
             return TS_BLANK;
 
-        // Title, main menu, escape menu, end-level, credits, ...
+        // Title, main menu, cutscene replay list, end-level, credits, ...
         default:
             return TS_MENU;
     }

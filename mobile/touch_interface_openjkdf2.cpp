@@ -91,7 +91,6 @@ void TouchInterface::mouseMove(int action, float x, float y, float mouse_x, floa
 void TouchInterface::createControls(std::string filesPath)
 {
     tcMenuMain = new touchcontrols::TouchControls("menu", false, true, 10, true);
-    tcYesNo = new touchcontrols::TouchControls("yes_no", false, false);
     tcGameMain = new touchcontrols::TouchControls("game", false, true, 1, true);
     tcGameWeapons = new touchcontrols::TouchControls("weapons", false, true, 1, false);
     tcInventory = new touchcontrols::TouchControls("inventory", false, true, 2, false); //Different edit group
@@ -104,7 +103,6 @@ void TouchInterface::createControls(std::string filesPath)
     tcCustomButtons = new touchcontrols::TouchControls("custom_buttons", false, true, 1, true);
     tcKeyboard = new touchcontrols::TouchControls("keyboard", false, false);
     tcGamepadUtility = new touchcontrols::TouchControls("gamepad_utility", false, false);
-    tcMouse = new touchcontrols::TouchControls("mouse", false, false);
 
     //Menu -------------------------------------------
     //------------------------------------------------------
@@ -118,11 +116,6 @@ void TouchInterface::createControls(std::string filesPath)
     tcMenuMain->addControl(new touchcontrols::Button("gamepad", touchcontrols::RectF(22, 0, 24, 2), "gamepad", KEY_SHOW_GAMEPAD));
     tcMenuMain->addControl(new touchcontrols::Button("gyro", touchcontrols::RectF(24, 0, 26, 2), "gyro", KEY_SHOW_GYRO));
     tcMenuMain->addControl(new touchcontrols::Button("load_save_touch", touchcontrols::RectF(20, 0, 22, 2), "touchscreen_save", KEY_LOAD_SAVE_CONTROLS));
-
-    // Left mouse button
-    touchcontrols::Button *b = new touchcontrols::Button("left_mouse", touchcontrols::RectF(23, 4, 26, 7), "left_mouse", PORT_ACT_MOUSE_LEFT);
-    b->setAllowPassThrough(false);
-    tcMenuMain->addControl(b);
 
     // Mouse at end
     touchcontrols::Mouse *mouse = new touchcontrols::Mouse("mouse", touchcontrols::RectF(0, 0, 26, 16), "");
@@ -138,11 +131,11 @@ void TouchInterface::createControls(std::string filesPath)
     //------------------------------------------------------
     tcGameMain->setAlpha(touchSettings.alpha);
     tcGameMain->addControl(new touchcontrols::Button("back", touchcontrols::RectF(0, 0, 2, 2), "back_button", KEY_BACK_BUTTON, false, false, "Show menu"));
-    tcGameMain->addControl(new touchcontrols::Button("attack", touchcontrols::RectF(20, 7, 23, 10), "shoot", KEY_SHOOT, false, false, "Attack!"));
+    tcGameMain->addControl(new touchcontrols::Button("attack", touchcontrols::RectF(23, 7, 26, 10), "shoot", KEY_SHOOT, false, false, "Attack!"));
     tcGameMain->addControl(new touchcontrols::Button("attack2", touchcontrols::RectF(3, 5, 6, 8), "shoot", KEY_SHOOT, false, true, "Attack! (duplicate)"));
-    tcGameMain->addControl(new touchcontrols::Button("attack_alt", touchcontrols::RectF(21, 5, 23, 7), "shoot_alt", PORT_ACT_ALT_ATTACK, false, false, "Alt attack"));
+    tcGameMain->addControl(new touchcontrols::Button("attack_alt", touchcontrols::RectF(20, 7, 23, 10), "shoot_alt", PORT_ACT_ALT_ATTACK, false, false, "Alt attack"));
 
-    tcGameMain->addControl(new touchcontrols::Button("use", touchcontrols::RectF(23, 6, 26, 9), "use", PORT_ACT_USE, false, false, "Activate"));
+    tcGameMain->addControl(new touchcontrols::Button("use", touchcontrols::RectF(21, 5, 23, 7), "use", PORT_ACT_USE, false, false, "Use/Open"));
 
     // The game has no quick load key (load from the escape menu), so only a save button.
     tcGameMain->addControl(new touchcontrols::Button("quick_save", touchcontrols::RectF(24, 0, 26, 2), "save", PORT_ACT_QUICKSAVE, false, false, "Quick save"));
@@ -279,13 +272,6 @@ void TouchInterface::createControls(std::string filesPath)
     // We want touch to pass through only where there is no keyboard
     tcKeyboard->setPassThroughTouch(touchcontrols::TouchControls::PassThrough::NO_CONTROL);
 
-    //Yes No -------------------------------------------
-    //------------------------------------------------------
-    tcYesNo->addControl(new touchcontrols::Button("yes", touchcontrols::RectF(8, 12, 11, 15), "key_y", PORT_ACT_MENU_CONFIRM));
-    tcYesNo->addControl(new touchcontrols::Button("no", touchcontrols::RectF(15, 12, 18, 15), "key_n", PORT_ACT_MENU_ABORT));
-    tcYesNo->signal_button.connect(sigc::mem_fun(this, &TouchInterface::menuButton));
-    tcYesNo->setAlpha(0.8);
-
     //Custom Controls -------------------------------------------
     //------------------------------------------------------
     tcCustomButtons->addControl(new touchcontrols::Button("A", touchcontrols::RectF(5, 5, 7, 7), "Custom_1", PORT_ACT_CUSTOM_0, false, false, "Custom 1 (H)", touchcontrols::COLOUR_RED2));
@@ -299,14 +285,14 @@ void TouchInterface::createControls(std::string filesPath)
     tcCustomButtons->addControl(new touchcontrols::Button("G", touchcontrols::RectF(5, 11, 7, 13), "custom_a", PORT_ACT_CUSTOM_6, false, true, "Custom 7 (N)", touchcontrols::COLOUR_NONE));
     tcCustomButtons->addControl(new touchcontrols::Button("H", touchcontrols::RectF(7, 11, 9, 13), "custom_b", PORT_ACT_CUSTOM_7, false, true, "Custom 8 (O)", touchcontrols::COLOUR_NONE));
     tcCustomButtons->addControl(new touchcontrols::Button("I", touchcontrols::RectF(5, 13, 7, 15), "custom_c", PORT_ACT_CUSTOM_8, false, true, "Custom 9 (P)", touchcontrols::COLOUR_NONE));
-    tcCustomButtons->addControl(new touchcontrols::Button("J", touchcontrols::RectF(7, 13, 9, 15), "custom_d", PORT_ACT_CUSTOM_9, false, true, "Custom 10 (Q)", touchcontrols::COLOUR_NONE));
+    tcCustomButtons->addControl(new touchcontrols::Button("J", touchcontrols::RectF(7, 13, 9, 15), "custom_d", PORT_ACT_CUSTOM_9, false, true, "Custom 10 (U)", touchcontrols::COLOUR_NONE));
 
     touchcontrols::QuadSlide *qs1 = new touchcontrols::QuadSlide("quad_slide_1", touchcontrols::RectF(10, 7, 12, 9), "quad_slide", "slide_arrow", PORT_ACT_CUSTOM_10, PORT_ACT_CUSTOM_11,
-                                                                 PORT_ACT_CUSTOM_12, PORT_ACT_CUSTOM_13, false, "Quad Slide 1 (R - U)");
+                                                                 PORT_ACT_CUSTOM_12, PORT_ACT_CUSTOM_13, false, "Quad Slide 1 (B Y , \\)");
     tcCustomButtons->addControl(qs1);
 
     touchcontrols::QuadSlide *qs2 = new touchcontrols::QuadSlide("quad_slide_2", touchcontrols::RectF(14, 7, 16, 9), "quad_slide", "slide_arrow", PORT_ACT_CUSTOM_14, PORT_ACT_CUSTOM_15,
-                                                                 PORT_ACT_CUSTOM_16, PORT_ACT_CUSTOM_17, false, "Quad Slide 2 (V - Y)");
+                                                                 PORT_ACT_CUSTOM_16, PORT_ACT_CUSTOM_17, false, "Quad Slide 2 (keypad 7 9 6 /)");
     tcCustomButtons->addControl(qs2);
 
     qs1->signal.connect(sigc::mem_fun(this, &TouchInterface::customButton));
@@ -324,26 +310,12 @@ void TouchInterface::createControls(std::string filesPath)
     gamepadUtils->addCell(1, 0, "keyboard", KEY_SHOW_KBRD);
     gamepadUtils->addCell(1, 1, "tild", PORT_ACT_CONSOLE);
     gamepadUtils->addCell(2, 0, "save", PORT_ACT_QUICKSAVE);
-    gamepadUtils->addCell(2, 1, "load", PORT_ACT_QUICKLOAD);
 
     gamepadUtils->signal_outside.connect(sigc::mem_fun(this, &TouchInterface::gameUtilitiesOutside));
 
     tcGamepadUtility->addControl(gamepadUtils);
     tcGamepadUtility->setAlpha(0.9);
     tcGamepadUtility->signal_button.connect(sigc::mem_fun(this, &TouchInterface::gameUtilitiesButton));
-
-    // Mouse -------------------------------------------
-    //------------------------------------------------------
-    touchcontrols::Mouse *mouseMouseMenu = new touchcontrols::Mouse("mouse", touchcontrols::RectF(0, 2, 26, 16), "");
-    mouseMouseMenu->setHideGraphics(true);
-    mouseMouseMenu->setEditable(false);
-    tcMouse->addControl(mouseMouseMenu);
-    mouseMouseMenu->signal_action.connect(sigc::mem_fun(this, &TouchInterface::mouseMove));
-
-    tcMouse->addControl(new touchcontrols::Button("back", touchcontrols::RectF(0, 0, 2, 2), "back_button", KEY_BACK_BUTTON, false, false, "Back"));
-    tcMouse->addControl(new touchcontrols::Button("hide_mouse", touchcontrols::RectF(4, 0, 6, 2), "mouse2", KEY_USE_MOUSE, false, false, "Hide mouse"));
-    tcMouse->setAlpha(0.9);
-    tcMouse->signal_button.connect(sigc::mem_fun(this, &TouchInterface::mouseButton));
 
     //---------------------------------------------------------------
     //---------------------------------------------------------------
@@ -353,13 +325,11 @@ void TouchInterface::createControls(std::string filesPath)
     controlsContainer.addControlGroup(tcForceSelect);
     controlsContainer.addControlGroup(tcCustomButtons);
     controlsContainer.addControlGroup(tcGameMain);
-    controlsContainer.addControlGroup(tcYesNo);
     controlsContainer.addControlGroup(tcGameWeapons);
 
     controlsContainer.addControlGroup(tcMenuMain);
     controlsContainer.addControlGroup(tcWeaponWheel);
     controlsContainer.addControlGroup(tcBlank);
-    controlsContainer.addControlGroup(tcMouse);
 
     std::string
     newSettings = (std::string) filesPath + "/touch_settings_"
@@ -392,7 +362,8 @@ void TouchInterface::createControls(std::string filesPath)
 
 void TouchInterface::blankButton(int state, int code)
 {
-    PortableKeyEvent(state, SDL_SCANCODE_RETURN, 0);
+    // A tap skips the cutscene (the game skips on Escape, not Return).
+    PortableKeyEvent(state, SDL_SCANCODE_ESCAPE, 0);
 }
 
 void TouchInterface::newFrame()
@@ -405,16 +376,8 @@ void TouchInterface::newFrame()
         screenMode = TS_CUSTOM;
     }
 
-    // The menus are tap-to-position, so the on-screen mouse we render isn't used
-    // there (the finger replaces it); only show it when the user asked for it.
-    if((screenMode == TS_MENU) && useMouse)
-        controlsContainer.showMouse(true);
-    else
-    {
-        useMouse = false;
-        gotMouseMove = false;
-        controlsContainer.showMouse(false);
-    }
+    // The menus are tap-to-position: the finger replaces the on-screen mouse.
+    controlsContainer.showMouse(false);
 
     // The base mode logic doesn't know about the force panel, so make sure it
     // never lingers once we leave the game screen; keep its dim state current
