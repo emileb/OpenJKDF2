@@ -193,6 +193,7 @@ static const SDL_Scancode s_customKeys[26] = {
 #define LOOK_MOUSE_PITCH_SCALE  800.0f
 #define LOOK_JOY_YAW_SCALE       0.1f
 #define LOOK_JOY_PITCH_SCALE     0.5f
+#define TOUCH_STRAFE_SCALE       2.0f
 
 static float clampUnit(float v)
 {
@@ -428,7 +429,8 @@ void PortableAction(int state, int action)
 void PortableMove(float fwd, float strafe)
 {
     PortableMoveFwd(fwd);
-    PortableMoveSide(strafe);
+    // Touch stick only: strafe reaches full speed in half the travel.
+    PortableMoveSide(strafe * TOUCH_STRAFE_SCALE);
 }
 
 void PortableMoveFwd(float fwd)
