@@ -66,6 +66,23 @@ uint32_t stdSound_ParseWav(stdFile_t sound_file, uint32_t *nSamplesPerSec, int32
 
 ALCdevice *device;
 ALCcontext *context;
+
+#ifdef TARGET_OPENTOUCH
+#include <SDL.h>
+#define AL_ALEXT_PROTOTYPES
+#include "alext.h"
+
+// OpenAL mixes on its own thread, so it keeps playing when the app is minimised
+static bool stdSound_AppEventWatch(void *userdata, SDL_Event *event)
+{
+    if (!device) return true;
+    if (event->type == SDL_EVENT_DID_ENTER_BACKGROUND)
+        alcDevicePauseSOFT(device);
+    else if (event->type == SDL_EVENT_WILL_ENTER_FOREGROUND)
+        alcDeviceResumeSOFT(device);
+    return true;
+}
+#endif
 static ALfloat stdSound_listenerPos[3] = {0.0f, 0.0f , 0.0f};
 static ALfloat stdSound_listenerOri[6] = { 0.0f, 0.0f, 1.0f, 0.0f, 1.0f, 0.0f };
 
@@ -132,6 +149,10 @@ int stdSound_Startup()
     alListenerf(AL_MAX_GAIN, 1.0f);
     alListenerf(AL_MIN_GAIN, 0.0f);
 
+#ifdef TARGET_OPENTOUCH
+    SDL_AddEventWatch(stdSound_AppEventWatch, NULL);
+#endif
+
     jkGuiSound_musicVolume = wuRegistry_GetFloat("musicVolume", jkGuiSound_musicVolume);
     jkGuiSound_sfxVolume = wuRegistry_GetFloat("sfxVolume", jkGuiSound_sfxVolume);
     jkGuiSound_numChannels = 256;
@@ -145,6 +166,10 @@ int stdSound_Startup()
 void stdSound_Shutdown()
 {
     if (Main_bHeadless) return;
+
+#ifdef TARGET_OPENTOUCH
+    SDL_RemoveEventWatch(stdSound_AppEventWatch, NULL);
+#endif
 
 	device = alcGetContextsDevice(context);
 	alcMakeContextCurrent(NULL);
