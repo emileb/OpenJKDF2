@@ -279,12 +279,20 @@ int stdFileUtil_Deltree(const char* lpPathName)
     }
 #endif
 
-#ifndef TARGET_RETRO_HOMEBREW
+#ifdef TARGET_OPENTOUCH
+    // Added: relative paths need the root prefix, as in stdFileUtil_DelFile
+    char resolved[1024];
+    const char* pResolved = stdPlatform_ResolvePath(tmp, resolved, sizeof(resolved));
+    if (pResolved != tmp)
+        stdString_SafeStrCopy(tmp, pResolved, sizeof(tmp));
+#endif
+
+#if !defined(TARGET_RETRO_HOMEBREW) && !defined(TARGET_OPENTOUCH) // Added: OpenTouch avoids nftw (not SAF-aware)
     nftw(tmp, rmFiles, 10, FTW_DEPTH|FTW_MOUNT|FTW_PHYS);
 #else
     DIR *dir;
     struct dirent *entry;
-    char filepath[256];
+    char filepath[768];
     struct stat statbuf;
     int result = 1;
 
