@@ -48,22 +48,48 @@ extern "C" int SDL_main(int argc, char *argv[]);
 // Window_RecreateSDL2Window() each time the engine (re)creates its window.
 extern "C" SDL_Window *window = NULL;
 
+static void log_line(const char *line)
+{
+    // Drop blank lines and the libpng warning every touch-control image prints.
+    if (!line[0] || !strncmp(line, "libpng warning: iCCP", 20))
+        return;
+
+    JK_LOGI("%s", line);
+    LogWritter_Write(line); // adds the newline
+}
+
 // The engine logs through printf/stdout, which goes nowhere on Android.
 static void *stdio_pump(void *arg)
 {
     int fd = (int) (long) arg;
-    char buf[512];
+    char buf[1024];
+    size_t len = 0;
     ssize_t n;
 
-    while ((n = read(fd, buf, sizeof(buf) - 1)) > 0)
+    while ((n = read(fd, buf + len, sizeof(buf) - 1 - len)) > 0)
     {
-        if (buf[n - 1] == '\n')
-            n--;
+        len += n;
+        buf[len] = 0;
 
-        buf[n] = 0;
-        JK_LOGI("%s", buf);
-        LogWritter_Write(buf);
-        LogWritter_Write("\n");
+        // One log entry per line; a partial line waits for the rest.
+        char *start = buf;
+        char *nl;
+        while ((nl = strchr(start, '\n')))
+        {
+            *nl = 0;
+            log_line(start);
+            start = nl + 1;
+        }
+
+        len = buf + len - start;
+        memmove(buf, start, len);
+        buf[len] = 0;
+
+        if (len == sizeof(buf) - 1) // line longer than the buffer
+        {
+            log_line(buf);
+            len = 0;
+        }
     }
 
     return NULL;

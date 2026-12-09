@@ -199,8 +199,10 @@ LABEL_11:
                         goto LABEL_19;
                     }
                     v6 = (unsigned int)(stdPlatform_GetTimeMsec() - startMsecs);
+#ifndef TARGET_OPENTOUCH // log noise
                     _sprintf(tmp, "%f seconds to parse section %s.\n", (flex32_t)v6 * 0.001, section);
                     sithConsole_PrintString(tmp);
+#endif
 #ifdef TARGET_RETRO_HOMEBREW
                     stdPlatform_PrintHeapStats();
 #endif
