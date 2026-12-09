@@ -638,7 +638,9 @@ GLint std3D_tryFindAttribute(GLuint program, const char* attribute_name)
 {
     GLint out = glGetAttribLocation(program, attribute_name);
     if (out == -1) {
+#ifndef TARGET_OPENTOUCH // log noise: drivers drop unused ones
         stdPlatform_Printf("std3D: Could not bind attribute %s!\n", attribute_name);
+#endif
     }
     return out;
 }
@@ -647,7 +649,9 @@ GLint std3D_tryFindUniform(GLuint program, const char* uniform_name)
 {
     GLint out = glGetUniformLocation(program, uniform_name);
     if (out == -1) {
+#ifndef TARGET_OPENTOUCH // log noise: drivers drop unused ones
         stdPlatform_Printf("std3D: Could not bind uniform %s!\n", uniform_name);
+#endif
     }
     return out;
 }
