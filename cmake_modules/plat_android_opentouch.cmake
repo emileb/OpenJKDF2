@@ -1,11 +1,12 @@
 # Android via the OpenTouch app host (Psi Touch). Gradle's CMake pulls this tree
 # in with add_subdirectory() from the app's wrapper module, which hands us SDL3,
-# OpenAL, the touch controls and SAFFAL as prebuilt IMPORTED targets. Nothing
+# SDL3_mixer, OpenAL, the touch controls and SAFFAL as prebuilt IMPORTED targets. Nothing
 # under lib/ is built. This is separate from plat_android_arm64.cmake, the
 # standalone APK in packaging/android-project.
 #
 # The wrapper must set before add_subdirectory():
 #   OPENTOUCH_SDL3_LIBRARY / OPENTOUCH_SDL3_INCLUDE_DIR
+#   OPENTOUCH_SDL3_MIXER_LIBRARY / OPENTOUCH_SDL3_MIXER_INCLUDE_DIR
 #   OPENTOUCH_OPENAL_LIBRARY / OPENTOUCH_OPENAL_INCLUDE_DIR   (the AL/ dir itself)
 #   OPENTOUCH_CLIBS_DIR / OPENTOUCH_TOUCH_CONTROLS_DIR
 # and define the IMPORTED targets `touchcontrols` and `saffal`.
@@ -28,8 +29,6 @@ macro(plat_initialize)
     add_definitions(-DTARGET_ANDROID)
     add_definitions(-DTARGET_OPENTOUCH)
     add_definitions(-DLINUX)
-    # Music needs SDL3_mixer, which the app doesn't provide yet: stdMci.c no-op branch.
-    add_definitions(-DSTDMCI_NULL)
 
     set(TARGET_USE_SDL2 TRUE)
     set(TARGET_USE_OPENGL TRUE)
@@ -53,7 +52,10 @@ macro(plat_initialize)
     set_target_properties(SDL::SDL PROPERTIES IMPORTED_LOCATION "${OPENTOUCH_SDL3_LIBRARY}")
     # Both the SDL3/ dir (our bare `#include <SDL.h>`) and its parent (`<SDL3/SDL.h>`).
     set(SDL_INCLUDE_DIRS "${OPENTOUCH_SDL3_INCLUDE_DIR}/SDL3" "${OPENTOUCH_SDL3_INCLUDE_DIR}")
-    set(SDL_MIXER_INCLUDE_DIRS "")
+    # Music: the app's libSDL3_mixer.so; the engine writes `#include <SDL_mixer.h>`.
+    add_library(SDL::Mixer SHARED IMPORTED)
+    set_target_properties(SDL::Mixer PROPERTIES IMPORTED_LOCATION "${OPENTOUCH_SDL3_MIXER_LIBRARY}")
+    set(SDL_MIXER_INCLUDE_DIRS "${OPENTOUCH_SDL3_MIXER_INCLUDE_DIR}/SDL3_mixer" "${OPENTOUCH_SDL3_MIXER_INCLUDE_DIR}")
 
     add_library(OpenAL::OpenAL SHARED IMPORTED)
     set_target_properties(OpenAL::OpenAL PROPERTIES IMPORTED_LOCATION "${OPENTOUCH_OPENAL_LIBRARY}")
@@ -74,7 +76,7 @@ macro(plat_initialize)
 endmacro()
 
 macro(plat_specific_deps)
-    set(SDL2_COMMON_LIBS SDL::SDL OpenAL::OpenAL)
+    set(SDL2_COMMON_LIBS SDL::SDL SDL::Mixer OpenAL::OpenAL)
 endmacro()
 
 macro(plat_link_and_package)

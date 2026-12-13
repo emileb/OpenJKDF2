@@ -691,6 +691,11 @@ int stdMci_TryPlay(const char* fpath) {
     char tmp[256];
     strncpy(tmp, fpath, 255);
 
+#ifdef TARGET_OPENTOUCH
+    // Added: SAF-backed game folders need an absolute, case-matched path (no chdir there).
+    char resolved[512];
+    stdMci_music = MIX_LoadAudio(stdMci_pMixer, stdPlatform_ResolvePathCased(tmp, resolved, sizeof(resolved)), false);
+#else
 #ifdef FS_POSIX
     char *r = (char*)malloc(strlen(tmp) + 16);
     if (casepath(tmp, r))
@@ -711,11 +716,14 @@ int stdMci_TryPlay(const char* fpath) {
 #else
     stdMci_music = MIX_LoadAudio(stdMci_pMixer, tmp, false);
 #endif
+#endif // TARGET_OPENTOUCH
 
+#ifndef TARGET_OPENTOUCH // log noise: each missing candidate path; a total miss still logs below
     if (!stdMci_music) {
         //printf("INFO: Failed to play music `%s', trying alternate location...\n", tmp);
         stdPlatform_Printf("stdMci: Error in MIX_LoadAudio, %s\n", SDL_GetError());
     }
+#endif
 
     if (stdMci_music)
         return 1;
