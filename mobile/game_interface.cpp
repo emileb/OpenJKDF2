@@ -36,6 +36,8 @@ extern "C" {
 #include "Gameplay/sithInventory.h"
 #include "World/sithWeapon.h"
 #include "Main/jkQuakeConsole.h"
+#include "Engine/sithCamera.h"
+#include "World/jkPlayer.h"
 }
 
 #define LOG_TAG "OpenJKDF2"
@@ -221,6 +223,29 @@ static const SDL_Scancode s_customKeys[26] = {
 #define LOOK_JOY_PITCH_SCALE     0.5f
 #define TOUCH_STRAFE_SCALE       2.0f
 
+// MoTS scales look by the camera's horizontal FOV / 90 (slower when zoomed). Undo it for the
+// unzoomed view so touch look matches DF2, keeping the zoom slowdown.
+static float motsLookScale()
+{
+    if (!Main_bMotsCompat || !sithCamera_g_pCurCamera)
+        return 1.0f;
+    float fov = (float) jkPlayer_fov;
+    float aspect = sithCamera_g_pCurCamera->rdCamera.aspectRatio;
+    if (jkPlayer_fovIsVertical && aspect > 0.0f)
+        fov = 2.0f * atanf(tanf(fov * 0.5f * (float) M_PI / 180.0f) / aspect) * 180.0f / (float) M_PI;
+    if (fov < 5.0f)
+        fov = 5.0f;
+    else if (fov > 179.0f)
+        fov = 179.0f;
+    static float lastFov = 0.0f;
+    if (fov != lastFov)
+    {
+        lastFov = fov;
+        JK_LOGI("MoTS touch look scale %.3f (horizontal FOV %.1f, camera %.1f)", 90.0f / fov, fov, sithCamera_g_pCurCamera->rdCamera.fov);
+    }
+    return 90.0f / fov;
+}
+
 static float clampUnit(float v)
 {
     if (v > 1.0f) return 1.0f;
@@ -273,30 +298,49 @@ static int forceBinForPortAct(int action)
 }
 
 // Engine-thread hooks (declared in sithControl.c).
+// Touch input bypasses stdControl, which is what clears the idle flag (else the 30 s idle camera never exits).
+static void touchNotIdle()
+{
+    sithControl_msIdle = 0;
+    stdControl_bControlsIdle = 0;
+}
+
 extern "C" int OpenTouch_TouchGetKey(int funcId, int *pPressedOut)
 {
     if (funcId < 0 || funcId >= INPUT_FUNC_MAX)
         return 0;
+    if (s_held[funcId] || s_pressFrame[funcId])
+        touchNotIdle();
     if (pPressedOut)
         *pPressedOut += s_pressFrame[funcId];
     return s_held[funcId];
 }
 
+static float touchGetAxis(int funcId);
+
 extern "C" float OpenTouch_TouchGetAxis(int funcId)
+{
+    float v = touchGetAxis(funcId);
+    if (v != 0.0f)
+        touchNotIdle();
+    return v;
+}
+
+static float touchGetAxis(int funcId)
 {
     switch (funcId)
     {
         case INPUT_FUNC_FORWARD:
             return s_fwdDigital ? (float) s_fwdDigital : clampUnit(s_moveFwd);
-        // SLIDE: +1 is right (physics x), the base's strafe is +left.
+        // SLIDE: +1 is right (physics x), the base's strafe is +left. MoTS negates the axis (and swaps its A/D binds).
         case INPUT_FUNC_SLIDE:
-            return s_sideDigital ? (float) s_sideDigital : clampUnit(s_moveSide);
+            return (Main_bMotsCompat ? -1.0f : 1.0f) * (s_sideDigital ? (float) s_sideDigital : clampUnit(s_moveSide));
         // TURN: +1 turns left (the mouse binding is reversed for right = +x).
         case INPUT_FUNC_TURN:
-            return s_turnDigital ? (float) s_turnDigital : clampUnit(-s_yawJoy * LOOK_JOY_YAW_SCALE);
+            return motsLookScale() * (s_turnDigital ? (float) s_turnDigital : clampUnit(-s_yawJoy * LOOK_JOY_YAW_SCALE));
         // PITCH: +1 looks up.
         case INPUT_FUNC_PITCH:
-            return s_pitchDigital ? (float) s_pitchDigital : clampUnit(s_pitchJoy * LOOK_JOY_PITCH_SCALE);
+            return motsLookScale() * (s_pitchDigital ? (float) s_pitchDigital : clampUnit(s_pitchJoy * LOOK_JOY_PITCH_SCALE));
         default:
             return 0.0f;
     }
@@ -313,7 +357,10 @@ extern "C" void OpenTouch_TouchBeginFrame(void)
     s_yawMouse = 0.0f;
     s_pitchMouse = 0.0f;
     if (yaw != 0.0f || pitch != 0.0f)
-        MouseMove(yaw * LOOK_MOUSE_YAW_SCALE, pitch * LOOK_MOUSE_PITCH_SCALE);
+    {
+        float scale = motsLookScale();
+        MouseMove(yaw * LOOK_MOUSE_YAW_SCALE * scale, pitch * LOOK_MOUSE_PITCH_SCALE * scale);
+    }
 
     int bin = s_forceSelectBin;
     if (bin >= 0)

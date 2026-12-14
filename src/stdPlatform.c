@@ -79,7 +79,7 @@ uint64_t Linux_TimeUs()
 static char stdPlatform_aOpenTouchRoot[512] = {0};
 static char stdPlatform_aOpenTouchUserRoot[512] = {0};
 
-// Engine-written data goes to user_files/openjkdf2: the game folder can be read-only (SD card on Android 10 and older).
+// Engine-written data goes to user_files/openjkdf2 (openjkmots for MoTS): the game folder can be read-only (SD card on Android 10 and older).
 static int stdPlatform_IsUserPath(const char* pPath)
 {
     static const char* aUserNames[] = {"player", "persist", "registry.json", "openjkdf2_cvars.json", "openjkdf2_binds.json"};
@@ -114,7 +114,9 @@ void stdPlatform_SetOpenTouchRoot(const char* pRoot)
     const char* pUserFiles = getenv("USER_FILES");
     if (pUserFiles && pUserFiles[0])
     {
-        snprintf(stdPlatform_aOpenTouchUserRoot, sizeof(stdPlatform_aOpenTouchUserRoot), "%s/openjkdf2", pUserFiles);
+        // MoTS has its own saves/config: both games use the same file names. -motsCompat is only parsed later, hence bOrigWasDF2.
+        int bMots = Main_bMotsCompat || !openjkdf2_bOrigWasDF2;
+        snprintf(stdPlatform_aOpenTouchUserRoot, sizeof(stdPlatform_aOpenTouchUserRoot), "%s/%s", pUserFiles, bMots ? "openjkmots" : "openjkdf2");
         mkdir(pUserFiles, 0755);
         mkdir(stdPlatform_aOpenTouchUserRoot, 0755);
     }
