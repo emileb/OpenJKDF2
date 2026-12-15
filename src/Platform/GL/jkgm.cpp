@@ -74,6 +74,16 @@ extern int Main_bHeadless;
 extern int jkGuiBuildMulti_bRendering;
 extern GLuint worldpal_texture;
 
+// The albedo is drawn by the 16bpp shader path, which swaps R and B back.
+#ifdef TARGET_OPENTOUCH
+// Added: GLES has no BGR upload formats, so libpng swaps to BGR and it is uploaded as RGB.
+#define JKGM_ALBEDO_FLIP_BGR 1
+#define JKGM_ALBEDO_FORMAT(hasAlpha) ((hasAlpha) ? GL_RGBA : GL_RGB)
+#else
+#define JKGM_ALBEDO_FLIP_BGR 0
+#define JKGM_ALBEDO_FORMAT(hasAlpha) ((hasAlpha) ? GL_BGRA : GL_BGR)
+#endif
+
 int compare_hashstr(uint8_t *p, const char* str){
     char tmp[34];
     for(unsigned int i = 0; i < 16; ++i){
@@ -369,7 +379,17 @@ static std::string jkgm_hash_to_str(uint8_t *p) {
     return std::string(tmp);
 }
 
+#ifdef TARGET_OPENTOUCH
+// Added: OpenTouch never chdir's into the game folder, so jkgm/ is resolved against the game root (set at startup).
+static std::string jkgm_materials_dir()
+{
+    char tmp[1024];
+    return std::string(stdPlatform_ResolvePath("jkgm/materials/", tmp, sizeof(tmp)));
+}
+#define jkgm_materials_path fs::path(jkgm_materials_dir())
+#else
 const fs::path jkgm_materials_path{ "jkgm/materials/" };
+#endif
 
 void jkgm_populate_cache()
 {
@@ -386,7 +406,7 @@ void jkgm_populate_cache()
         }
         const auto dir_iter_str = fs_entry.path().filename().string();
 
-        std::string base_path = "jkgm/materials/" + dir_iter_str + "/";
+        std::string base_path = jkgm_materials_path.string() + dir_iter_str + "/";
         std::string metadata_path = base_path + "metadata.json";
 
         try
@@ -743,14 +763,14 @@ int jkgm_std3D_AddToTextureCache(tVBuffer *vbuf, rdDDrawSurface *texture, int is
                 //printf("Using precached %s\n", path);
             }
 
-            if (data || loadPngImage(path, &entry->albedo_width, &entry->albedo_height, &entry->albedo_hasAlpha, &data, 0))
+            if (data || loadPngImage(path, &entry->albedo_width, &entry->albedo_height, &entry->albedo_hasAlpha, &data, JKGM_ALBEDO_FLIP_BGR))
             {
                 //printf("Loaded %s %p\n", path, data);
                 //glTexStorage2D(GL_TEXTURE_2D, 1, entry->albedo_hasAlpha ? GL_RGBA8 : GL_RGB8, width, height);
                 //glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, width, height, entry->albedo_hasAlpha ? GL_RGBA : GL_RGB, GL_UNSIGNED_INT_8_8_8_8_REV, data);
                 glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_BASE_LEVEL, 0);
                 glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
-                glTexImage2D(GL_TEXTURE_2D, 0, entry->albedo_hasAlpha ? GL_RGBA8 : GL_RGB8, entry->albedo_width, entry->albedo_height, 0,  entry->albedo_hasAlpha ?  GL_BGRA : GL_BGR,     GL_UNSIGNED_BYTE, data);
+                glTexImage2D(GL_TEXTURE_2D, 0, entry->albedo_hasAlpha ? GL_RGBA8 : GL_RGB8, entry->albedo_width, entry->albedo_height, 0,  JKGM_ALBEDO_FORMAT(entry->albedo_hasAlpha),     GL_UNSIGNED_BYTE, data);
                 //glGetTexImage(GL_TEXTURE_2D, 0, entry->albedo_hasAlpha ? GL_BGRA : GL_BGR, GL_UNSIGNED_BYTE, data);
                 //printf("%x\n", *(uint32_t*)data);
                 texture->texture_id = image_texture;

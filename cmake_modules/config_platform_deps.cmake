@@ -54,7 +54,7 @@ if(EXPERIMENTAL_FIXED_POINT)
 endif()
 
 # OpenTouch: SDL3 / OpenAL come prebuilt from the app, zlib from the NDK, and
-# libpng isn't needed (TARGET_CAN_JKGM off), so none of the lib/ builds run.
+# libpng from libtouchcontrols.so, so none of the lib/ builds run.
 if(NOT PLAT_ANDROID_OPENTOUCH)
 find_package(GLUT)
 if(NOT FreeGLUT_FOUND OR CMAKE_CROSSCOMPILING)

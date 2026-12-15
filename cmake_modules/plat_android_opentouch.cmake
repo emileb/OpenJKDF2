@@ -42,7 +42,7 @@ macro(plat_initialize)
     set(TARGET_USE_GAMENETWORKINGSOCKETS FALSE)
     set(TARGET_BUILD_TESTS FALSE)
     set(TARGET_FIND_OPENAL FALSE)
-    set(TARGET_CAN_JKGM FALSE) # jkgm.cpp needs libpng
+    set(TARGET_CAN_JKGM TRUE) # libpng: libtouchcontrols.so exports it, headers from MobileTouchControls
     set(OPENJKDF2_NO_ASAN TRUE)
     set(TARGET_ANDROID TRUE)
 
@@ -82,6 +82,8 @@ endmacro()
 macro(plat_link_and_package)
     target_link_libraries(sith_engine PRIVATE ${SDL2_COMMON_LIBS} GLESv3 EGL log android z dl)
     target_link_libraries(sith_engine PRIVATE nlohmann_json::nlohmann_json)
+    # jkgm texture packs: png_* resolve from libtouchcontrols.so (linked below), the same libpng 1.6.22.
+    target_include_directories(sith_engine PRIVATE ${OPENTOUCH_TOUCH_CONTROLS_DIR}/libpng)
 
     # OpenTouch glue: the JNI bridge and touch layer from Clibs_OpenTouch plus this
     # engine's own Portable* implementation and touch layout under mobile/.
