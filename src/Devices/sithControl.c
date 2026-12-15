@@ -7,6 +7,13 @@
 int OpenTouch_TouchGetKey(int funcId, int* pPressedOut);
 float OpenTouch_TouchGetAxis(int funcId);
 void OpenTouch_TouchBeginFrame(void);
+// Full-speed strafing and backwards (Psi Touch engine option): the game strafes at 0.7 and backs up at 0.5.
+extern int OpenTouch_bFullSpeedMove;
+#define SITHCONTROL_SLIDE_SCALE (OpenTouch_bFullSpeedMove ? 1.0 : 0.7)
+#define SITHCONTROL_BACK_SCALE  (OpenTouch_bFullSpeedMove ? 1.0 : 0.5)
+#else
+#define SITHCONTROL_SLIDE_SCALE 0.7
+#define SITHCONTROL_BACK_SCALE  0.5
 #endif
 #include "Platform/stdControl.h"
 #include "Devices/sithConsole.h"
@@ -1400,7 +1407,7 @@ void sithControl_PlayerMovementMots(SithThing *player)
             thing->physicsParams.angularVelocity.y = fVar4;
             fVar4 = sithControl_GetKeyAsAxisNormalized(INPUT_FUNC_SLIDE);
             fVar4 = (thing->actorParams.maxThrust +
-                    thing->actorParams.extraSpeed) * -fVar4 * 0.7;
+                    thing->actorParams.extraSpeed) * -fVar4 * SITHCONTROL_SLIDE_SCALE;
             if (fVar4 == 0.0) goto joined_r0x00527cfa;
             sithControl_008d7f54 = 1;
             iVar2 = sithThing_MotsTick(4,0,fVar4 * move_multiplier);
@@ -1420,7 +1427,7 @@ void sithControl_PlayerMovementMots(SithThing *player)
                 thing->physicsParams.angularVelocity.y = fVar4;
                 fVar4 = sithControl_GetKeyAsAxisNormalized(INPUT_FUNC_SLIDE);
                 fVar4 = (thing->actorParams.maxThrust +
-                        thing->actorParams.extraSpeed) * -fVar4 * 0.7;
+                        thing->actorParams.extraSpeed) * -fVar4 * SITHCONTROL_SLIDE_SCALE;
                 if (fVar4 == 0.0) goto joined_r0x00527cfa;
                 sithControl_008d7f54 = 1;
                 iVar2 = sithThing_MotsTick(4,0,fVar4 * move_multiplier);
@@ -1442,7 +1449,7 @@ void sithControl_PlayerMovementMots(SithThing *player)
             fVar4 = 1.0;
         }
         fVar4 = (thing->actorParams.maxThrust +
-                thing->actorParams.extraSpeed) * fVar4 * 0.7;
+                thing->actorParams.extraSpeed) * fVar4 * SITHCONTROL_SLIDE_SCALE;
         if (fVar4 != 0.0) {
             sithControl_008d7f54 = 1;
             iVar2 = sithThing_MotsTick(4,0,fVar4 * move_multiplier);
@@ -1474,7 +1481,7 @@ LAB_00527d1c:
     fVar4 = (thing->actorParams.maxThrust + thing->actorParams.extraSpeed)
             * local_8;
     if (local_8 <= 0.0) {
-        fVar4 = fVar4 * 0.5;
+        fVar4 = fVar4 * SITHCONTROL_BACK_SCALE;
     }
     if (fVar4 == 0.0) {
         thing->physicsParams.acceleration.y = fVar4;
@@ -1578,7 +1585,7 @@ void sithControl_PlayerMovement(SithThing *player)
             }
             v7 = player->actorParams.maxThrust + player->actorParams.extraSpeed;
             player->physicsParams.angularVelocity.y = 0.0;
-            player->physicsParams.acceleration.x = v7 * v6 * 0.7;
+            player->physicsParams.acceleration.x = v7 * v6 * SITHCONTROL_SLIDE_SCALE;
         }
         else
         {
@@ -1606,12 +1613,12 @@ void sithControl_PlayerMovement(SithThing *player)
 
             player->physicsParams.acceleration.x = sithControl_GetKeyAsAxisNormalized(INPUT_FUNC_SLIDE)
                                                             * (player->actorParams.maxThrust + player->actorParams.extraSpeed)
-                                                            * 0.7;
+                                                            * SITHCONTROL_SLIDE_SCALE;
         }
         v11 = sithControl_GetKeyAsAxisNormalized(0);
         y_vel = (player->actorParams.maxThrust + player->actorParams.extraSpeed) * v11;
         if ( v11 < 0.0 )
-            y_vel = y_vel * 0.5;
+            y_vel = y_vel * SITHCONTROL_BACK_SCALE;
         player->physicsParams.acceleration.y = y_vel;
         if ( v11 > 0.2 && (sithWeapon_controlOptions & 0x10) != 0 )
         {
@@ -1695,12 +1702,12 @@ void sithControl_FreeCam(SithThing *player)
             }
             v12 = v1->actorParams.extraSpeed + v1->actorParams.maxThrust;
             v1->physicsParams.angularVelocity.y = 0.0;
-            v7->x = v12 * v11 * 0.7;
+            v7->x = v12 * v11 * SITHCONTROL_SLIDE_SCALE;
         }
         else
         {
             // Why did MoTS do this lol
-            v7->x = (Main_bMotsCompat ? -1 : 1) * sithControl_GetKeyAsAxisNormalized(INPUT_FUNC_SLIDE) * (v1->actorParams.extraSpeed + v1->actorParams.maxThrust) * 0.7;
+            v7->x = (Main_bMotsCompat ? -1 : 1) * sithControl_GetKeyAsAxisNormalized(INPUT_FUNC_SLIDE) * (v1->actorParams.extraSpeed + v1->actorParams.maxThrust) * SITHCONTROL_SLIDE_SCALE;
             
 #ifdef QOL_IMPROVEMENTS
             // Scale appropriately to high framerates

@@ -115,13 +115,17 @@ static void redirect_stdio_to_logcat()
         pthread_detach(thread);
 }
 
+// Strafe and back up at full forward speed (engine option, read by sithControl.c).
+extern "C" int OpenTouch_bFullSpeedMove = 0;
+
 void PortableInit(int argc, const char **argv)
 {
     redirect_stdio_to_logcat();
 
-    // --gamepath <dir> is ours (from OpenJKDF2Launcher.kt): it becomes the engine's
-    // desktop-style root override (InstallHelper_GetLocalDataDir) and is stripped,
-    // since Main_ParseCmdLine() exits on any argument it doesn't know. The MoTS
+    // --gamepath <dir> and --fullspeedmove are ours (from the launcher), so they are
+    // stripped: Main_ParseCmdLine() exits on any argument it doesn't know.
+    // --gamepath becomes the engine's desktop-style root override
+    // (InstallHelper_GetLocalDataDir). The MoTS
     // name is set too: the engine only decides which one it reads after it has
     // looked at the assets.
     static const char *args[64];
@@ -129,6 +133,11 @@ void PortableInit(int argc, const char **argv)
 
     for (int i = 0; i < argc && n < 63; i++)
     {
+        if (!strcmp(argv[i], "--fullspeedmove"))
+        {
+            OpenTouch_bFullSpeedMove = 1;
+            continue;
+        }
         if (!strcmp(argv[i], "--gamepath") && i + 1 < argc)
         {
             setenv("OPENJKDF2_ROOT", argv[i + 1], 1);
