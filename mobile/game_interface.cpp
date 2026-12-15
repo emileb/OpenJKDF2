@@ -225,15 +225,16 @@ static const SDL_Scancode s_customKeys[26] = {
 };
 
 // Look sensitivities. Mouse: screen fraction -> mouse counts (same numbers as
-// TFE). Joystick: base already scales by the touch sensitivities; the engine
-// reads a held turn key as 1.5, so map a full stick onto about that.
+// TFE). Joystick: 1.0 is a held turn key; a full stick at default sensitivity
+// turns 5x (yaw) / 4x (pitch) that, and the cap leaves room for the sliders.
 #define LOOK_MOUSE_YAW_SCALE   2500.0f
 #define LOOK_MOUSE_PITCH_SCALE  800.0f
-#define LOOK_JOY_YAW_SCALE       0.1f
-#define LOOK_JOY_PITCH_SCALE     0.5f
+#define LOOK_JOY_YAW_SCALE       0.5f
+#define LOOK_JOY_PITCH_SCALE     2.0f
 // Gamepad sticks arrive as -1..1 (the touch stick's yaw is x10, pitch x2).
-#define LOOK_PAD_YAW_SCALE       1.0f
-#define LOOK_PAD_PITCH_SCALE     1.0f
+#define LOOK_PAD_YAW_SCALE       5.0f
+#define LOOK_PAD_PITCH_SCALE     4.0f
+#define LOOK_JOY_MAX             10.0f
 #define TOUCH_STRAFE_SCALE       2.0f
 
 // MoTS scales look by the camera's horizontal FOV / 90 (slower when zoomed). Undo it for the
@@ -263,6 +264,13 @@ static float clampUnit(float v)
 {
     if (v > 1.0f) return 1.0f;
     if (v < -1.0f) return -1.0f;
+    return v;
+}
+
+static float clampLook(float v)
+{
+    if (v > LOOK_JOY_MAX) return LOOK_JOY_MAX;
+    if (v < -LOOK_JOY_MAX) return -LOOK_JOY_MAX;
     return v;
 }
 
@@ -351,11 +359,11 @@ static float touchGetAxis(int funcId)
         // TURN: +1 turns left. Joystick-mode yaw is negative for right (as MouseMove takes it).
         case INPUT_FUNC_TURN:
             return motsLookScale() * (s_turnDigital ? (float) s_turnDigital
-                : clampUnit(s_yawJoy * LOOK_JOY_YAW_SCALE + s_yawPad * LOOK_PAD_YAW_SCALE));
+                : clampLook(s_yawJoy * LOOK_JOY_YAW_SCALE + s_yawPad * LOOK_PAD_YAW_SCALE));
         // PITCH: +1 looks up. Joystick-mode pitch is positive for down.
         case INPUT_FUNC_PITCH:
             return motsLookScale() * (s_pitchDigital ? (float) s_pitchDigital
-                : clampUnit(-(s_pitchJoy * LOOK_JOY_PITCH_SCALE + s_pitchPad * LOOK_PAD_PITCH_SCALE)));
+                : clampLook(-(s_pitchJoy * LOOK_JOY_PITCH_SCALE + s_pitchPad * LOOK_PAD_PITCH_SCALE)));
         default:
             return 0.0f;
     }
