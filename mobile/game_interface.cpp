@@ -189,7 +189,8 @@ static int s_pressFrame[INPUT_FUNC_MAX];
 // Analog movement / look (joystick mode), -1..1 where 1 = a fully held key.
 static volatile float s_moveFwd, s_moveSide;
 static volatile int s_fwdDigital, s_sideDigital; // dpad, -1/0/+1
-static volatile float s_yawJoy, s_pitchJoy;      // held rates
+static volatile float s_yawJoy, s_pitchJoy;      // held rates, touch look stick
+static volatile float s_yawPad, s_pitchPad;      // held rates, gamepad stick
 static volatile int s_turnDigital, s_pitchDigital;
 
 // Mouse-mode look: accumulated swipe deltas (screen fractions), drained per
@@ -221,6 +222,9 @@ static const SDL_Scancode s_customKeys[26] = {
 #define LOOK_MOUSE_PITCH_SCALE  800.0f
 #define LOOK_JOY_YAW_SCALE       0.1f
 #define LOOK_JOY_PITCH_SCALE     0.5f
+// Gamepad sticks arrive as -1..1 (the touch stick's yaw is x10, pitch x2).
+#define LOOK_PAD_YAW_SCALE       1.0f
+#define LOOK_PAD_PITCH_SCALE     1.0f
 #define TOUCH_STRAFE_SCALE       2.0f
 
 // MoTS scales look by the camera's horizontal FOV / 90 (slower when zoomed). Undo it for the
@@ -335,12 +339,14 @@ static float touchGetAxis(int funcId)
         // SLIDE: +1 is right (physics x), the base's strafe is +left. MoTS negates the axis (and swaps its A/D binds).
         case INPUT_FUNC_SLIDE:
             return (Main_bMotsCompat ? -1.0f : 1.0f) * (s_sideDigital ? (float) s_sideDigital : clampUnit(s_moveSide));
-        // TURN: +1 turns left (the mouse binding is reversed for right = +x).
+        // TURN: +1 turns left. Joystick-mode yaw is negative for right (as MouseMove takes it).
         case INPUT_FUNC_TURN:
-            return motsLookScale() * (s_turnDigital ? (float) s_turnDigital : clampUnit(-s_yawJoy * LOOK_JOY_YAW_SCALE));
-        // PITCH: +1 looks up.
+            return motsLookScale() * (s_turnDigital ? (float) s_turnDigital
+                : clampUnit(s_yawJoy * LOOK_JOY_YAW_SCALE + s_yawPad * LOOK_PAD_YAW_SCALE));
+        // PITCH: +1 looks up. Joystick-mode pitch is positive for down.
         case INPUT_FUNC_PITCH:
-            return motsLookScale() * (s_pitchDigital ? (float) s_pitchDigital : clampUnit(s_pitchJoy * LOOK_JOY_PITCH_SCALE));
+            return motsLookScale() * (s_pitchDigital ? (float) s_pitchDigital
+                : clampUnit(-(s_pitchJoy * LOOK_JOY_PITCH_SCALE + s_pitchPad * LOOK_PAD_PITCH_SCALE)));
         default:
             return 0.0f;
     }
@@ -516,20 +522,32 @@ void PortableMoveSide(float strafe)
     s_moveSide = clampUnit(strafe);
 }
 
+// Set by the touch look stick around its rightStick() call (gamepad look comes from the Java thread).
+static thread_local bool s_lookFromTouch;
+
+void JK_SetLookFromTouch(bool touch)
+{
+    s_lookFromTouch = touch;
+}
+
 void PortableLookPitch(int mode, float pitch)
 {
-    if (mode == LOOK_MODE_JOYSTICK)
+    if (mode != LOOK_MODE_JOYSTICK)
+        s_pitchMouse += pitch;
+    else if (s_lookFromTouch)
         s_pitchJoy = pitch;
     else
-        s_pitchMouse += pitch;
+        s_pitchPad = pitch;
 }
 
 void PortableLookYaw(int mode, float yaw)
 {
-    if (mode == LOOK_MODE_JOYSTICK)
+    if (mode != LOOK_MODE_JOYSTICK)
+        s_yawMouse += yaw;
+    else if (s_lookFromTouch)
         s_yawJoy = yaw;
     else
-        s_yawMouse += yaw;
+        s_yawPad = yaw;
 }
 
 void PortableMouse(float dx, float dy)

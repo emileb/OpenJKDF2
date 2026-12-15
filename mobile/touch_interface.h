@@ -25,6 +25,9 @@ public:
 
     void mouseMove(int action, float x, float y, float mouse_x, float mouse_y);
 
+    // Touch look stick: rightStick() with its joystick values marked as touch, not gamepad.
+    void lookStick(float joy_x, float joy_y, float mouse_x, float mouse_y);
+
     // Force-power pop-up panel (as in the OpenJK module). gameButton() overrides
     // the base to add its show/hide toggle.
     void gameButton(int state, int code);

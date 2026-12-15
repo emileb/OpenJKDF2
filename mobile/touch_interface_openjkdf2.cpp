@@ -53,6 +53,15 @@ static void updateForceSelectAvailability()
     }
 }
 
+void JK_SetLookFromTouch(bool touch);
+
+void TouchInterface::lookStick(float joy_x, float joy_y, float mouse_x, float mouse_y)
+{
+    JK_SetLookFromTouch(true);
+    rightStick(joy_x, joy_y, mouse_x, mouse_y);
+    JK_SetLookFromTouch(false);
+}
+
 void TouchInterface::openGLStart()
 {
     touchcontrols::gl_startRender();
@@ -170,7 +179,7 @@ void TouchInterface::createControls(std::string filesPath)
 
     touchJoyRight = new touchcontrols::TouchJoy("touch", touchcontrols::RectF(17, 4, 26, 16), "look_arrow", "fixed_stick_circle");
     tcGameMain->addControl(touchJoyRight);
-    touchJoyRight->signal_move.connect(sigc::mem_fun(this, &TouchInterface::rightStick));
+    touchJoyRight->signal_move.connect(sigc::mem_fun(this, &TouchInterface::lookStick));
     touchJoyRight->signal_double_tap.connect(sigc::mem_fun(this, &TouchInterface::rightDoubleTap));
 
     touchJoyLeft = new touchcontrols::TouchJoy("stick", touchcontrols::RectF(0, 7, 8, 16), "strafe_arrow", "fixed_stick_circle");
