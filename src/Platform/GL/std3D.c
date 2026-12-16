@@ -3359,7 +3359,27 @@ int std3D_AddToTextureCache(tVBuffer *vbuf, rdDDrawSurface *texture, int is_alph
     if (vbuf->format.format.is16bit)
     {
         texture->is_16bit = 1;
-#if 1
+#ifdef TARGET_OPENTOUCH
+        // Added: GLES has no _REV packed types (16-bit mats drew black). Repack so the texture's
+        // channels match the desktop upload (red/blue swapped; the 16bpp shader swaps them back).
+        uint16_t* repacked = (uint16_t*)malloc(width * height * sizeof(uint16_t));
+        if (repacked)
+        {
+            for (uint32_t i = 0; i < width * height; i++)
+            {
+                uint16_t v = image_16bpp[i];
+                if (!is_alpha_tex) // RGB565 -> BGR565
+                    repacked[i] = (uint16_t)((v & 0x07E0) | (v >> 11) | ((v & 0x1F) << 11));
+                else // ARGB1555 -> BGRA5551
+                    repacked[i] = (uint16_t)(((v & 0x1F) << 11) | (((v >> 5) & 0x1F) << 6) | (((v >> 10) & 0x1F) << 1) | (v >> 15));
+            }
+            if (!is_alpha_tex)
+                glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB565, width, height, 0, GL_RGB, GL_UNSIGNED_SHORT_5_6_5, repacked);
+            else
+                glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB5_A1, width, height, 0, GL_RGBA, GL_UNSIGNED_SHORT_5_5_5_1, repacked);
+            free(repacked);
+        }
+#else
         if (!is_alpha_tex)
             glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB8, width, height, 0,  GL_RGB, GL_UNSIGNED_SHORT_5_6_5_REV, image_8bpp);
         else
